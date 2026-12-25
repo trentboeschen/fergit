@@ -18,6 +18,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - Photos: an item with `photo` (its size), `thumb` (a small data URL) and `words` (the text in it). The JPEG is in its own IndexedDB, `fergit-photos`, and on the server as `data/photo-<id>.jpg`. `movePhotos()` sends and fetches them after a sync.
 - A web page can't call Apple's text recognition. The photo sheet shows a real, selectable `<img>` so Live Text works on it, and the text is pasted into `words`.
+- `api/index.php?do=add` takes a note, a photo or both from an Apple Shortcut or script and puts them in the Inbox. Its key starts with `add-` and can't read anything. Such a photo has `thumb: ''` until a device makes the preview in `movePhotos()`.
 - `resolve()` decides where typed text goes. Seed records have fixed ids and `updated: 1` so synced copies always win.
 - The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
 
@@ -27,5 +28,4 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 
 ## Not built yet
 - Push reminders for dated lists (needs a cron job on the host)
-- An "add item" web address for Siri, Shortcuts and scripts. With it, a Shortcut could send a photo and its text in one go.
 - Restock suggestions, from the purchase times already saved in `item.bought`

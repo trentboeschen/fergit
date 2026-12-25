@@ -102,6 +102,7 @@ label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 60
 /* Selecting has to stay possible here: it is how iOS lets you copy the text in a picture. */
 .photo img { display: block; max-width: 100%; max-height: 55dvh; width: auto; height: auto; margin: 0 auto; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 .photo.full img { max-width: none; max-height: none; }
+.steps { margin: 8px 0 14px; padding-left: 28px; } .steps li { margin-bottom: 10px; } .steps p { margin: 2px 0; color: var(--soft); font-size: 16px; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 10px; }
 .check input { width: 22px; height: 22px; accent-color: var(--restock); }
 .pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }

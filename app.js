@@ -184,13 +184,23 @@ async function movePhotos() {
           const to = meta.db, bytes = await inPics('readonly', b => b.get(id));
           await send('photo-save&id=' + id, bytes, 'image/jpeg');
           await inPics('readwrite', (b, s) => { s.put(to, id); });
-        } else await photoBytes(id);
+        } else if (await photoBytes(id)) have.add(id);
         trouble = '';
       } catch (e) {
         if (!e.status) throw e;
         waits.set(id, Date.now() + 60000);
         if (have.has(id)) trouble = e.message;
       }
+    }
+    /* A photo from a Shortcut has no preview yet. Make one, and send back a copy like the ones taken here. */
+    for (const { id } of live.filter(r => !r.thumb && have.has(r.id))) {
+      if (waits.get(id) === Infinity) continue;
+      try {
+        const p = await shrink(new Blob([await inPics('readonly', b => b.get(id))])), now = recs.get(id);
+        if (now.deleted || now.thumb) continue;
+        await inPics('readwrite', (b, s) => { b.put(p.bytes, id); s.delete(id); });
+        write([{ ...now, photo: p.photo, thumb: p.thumb }]);
+      } catch { waits.set(id, Infinity); }
     }
     stuck = trouble;
     if (state === 'ok' || state === 'error') setState(stuck ? 'error' : 'ok', stuck);
@@ -734,6 +744,7 @@ function drawSettings(code = '') {
       } }, 'Remove'))))).catch(() => box.replaceChildren(el('p', { class: 'hint pad' }, 'Connect to see your devices.')));
     fill();
     out.push(el('section', {}, el('h2', {}, 'Devices'), box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, 'Pair another device')));
+    out.push(el('section', {}, el('h2', {}, 'Apple Shortcut'), el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
     if (problem) out.push(el('p', { class: 'hint err' }, problem));
   }
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
@@ -741,6 +752,30 @@ function drawSettings(code = '') {
     el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file)));
   out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
+}
+/* iOS only installs a Shortcut file that was signed on a Mac, so this one is made by hand. The address holds a key that can only add. */
+function shortcutSheet() {
+  const spot = el('div', {}, el('button', { type: 'button', class: 'btn', onclick: async () => {
+    try {
+      const { key } = await api('key'), box = el('input', { value: location.href.split(/[?#]/)[0].replace(/[^/]*$/, '') + 'api/index.php?do=add&key=' + key, readOnly: true, 'aria-label': 'Your address', onfocus: e => e.target.select() });
+      const copy = el('button', { type: 'button', class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(box.value); copy.textContent = 'Copied'; } catch { box.focus(); } } }, 'Copy address');
+      spot.replaceChildren(box, copy);
+    } catch (e) { spot.append(el('p', { class: 'hint err' }, e.status ? e.message : 'Connect to the internet to make the address.')); }
+  } }, 'Make my address'));
+  const step = (name, ...how) => el('li', {}, el('b', {}, name), ...how.map(h => typeof h === 'string' ? el('p', {}, h) : h));
+  openSheet(el('h3', {}, 'Apple Shortcut'),
+    el('div', { class: 'f' }, 'Your address', spot),
+    el('p', { class: 'hint' }, 'Keep it to yourself: anyone who has it can add notes, but not read them. To turn it off, remove “Shortcut” under Devices.'),
+    el('p', { class: 'hint' }, 'In the Shortcuts app, make a new shortcut called “Photo note” and add these actions in order:'),
+    el('ol', { class: 'steps' },
+      step('Take Photo'),
+      step('Extract Text from Image', 'Image: Photo'),
+      step('Resize Image', 'Image: Photo, not the text. Width: 1500. Height: Auto.'),
+      step('Convert Image', 'Image: Resized Image. Format: JPEG. Turn off Preserve Metadata.'),
+      step('Get Contents of URL', 'URL: paste your address. Method: POST. Request Body: Form.', 'Add a File field called photo, set to Converted Image.', 'Add a Text field called words, set to Text from Image.'),
+      step('Show Notification', 'Text: Contents of URL')),
+    el('p', { class: 'hint' }, 'Run it once and allow what it asks for. Then add it to your Home Screen or the Action button, or say its name to Siri.'),
+    el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: () => sheet.close() }, 'Close')));
 }
 /* Only this sheet needs the QR library, so it isn't loaded at startup. */
 const loadQr = () => window.qrcode ? Promise.resolve() : new Promise((ok, no) => document.head.append(el('script', { src: 'qrcode.js', onload: ok, onerror: no })));

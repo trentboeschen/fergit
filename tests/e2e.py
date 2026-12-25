@@ -116,14 +116,31 @@ with sync_playwright() as p:
     ck('sent when back online',len(files())==3)
     A.set_input_files('#shot',dict(name='x.heic',mimeType='image/heic',buffer=b'nope')); A.wait_for_selector('#toast:has-text("can’t open that picture")'); ck('bad file adds nothing',A.locator('.thumb').count()==2)
     ck('refuses other files',raw('photo-save&id='+'a'*24,{'x':1},A.evaluate('meta.token'))[0]==400 and raw('photo-save&id=../../x',{},A.evaluate('meta.token'))[0]==400 and raw('photo',{'id':'b'*24},A.evaluate('meta.token'))[0]==404)
+    # Apple Shortcut: the setup sheet gives an address, and a form sent there becomes a photo note
+    A.goto(U+'#/settings'); A.click('text="Set up the Shortcut"'); A.click('text="Make my address"'); A.wait_for_selector('.f input[readonly]'); addr=A.input_value('.f input[readonly]')
+    if os.environ.get('SHOTS'): A.screenshot(path=os.environ['SHOTS']+'/shortcut.png')
+    ck('shortcut sheet fits',addr.startswith(U+'api/index.php?do=add&key=add-') and A.evaluate("sheet.scrollWidth<=sheet.clientWidth")); A.click('text="Close"'); key=addr.split('key=')[1]
+    def form(url,photo=None,**fields):
+        body=b''.join(b'--zz\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'%(k.encode(),v.encode()) for k,v in fields.items())
+        if photo: body+=b'--zz\r\nContent-Disposition: form-data; name="photo"; filename="a.jpeg"\r\nContent-Type: image/jpeg\r\n\r\n'+photo+b'\r\n'
+        try: r=urllib.request.urlopen(urllib.request.Request(url,body+b'--zz--\r\n',{'Content-Type':'multipart/form-data; boundary=zz'})); return r.status,r.read().decode()
+        except urllib.error.HTTPError as e: return e.code,e.read().decode()
+    ck('key can only add',all(raw(d,{'since':0},key)[0]==401 for d in('sync','devices','key','code','photo')))
+    ck('add needs its key',form(U+'api/index.php?do=add&key=add-nope',text='x')[0]==401 and form(U+'api/index.php?do=add&key='+A.evaluate('meta.token'),text='x')[0]==401)
+    ck('bad forms explained',form(addr)==(400,'Nothing arrived. Check the photo and words fields.') and form(addr,photo=b'nope')[0]==400)
+    ck('photo from a shortcut',form(addr,photo=pic['buffer'],words='\nBoiler manual\nModel: caf\u00e9-9')==(200,'Photo added to Inbox')); ck('note from a script',form(addr,text='Ring the plumber')==(200,'Added to Inbox'))
+    A.goto(U+'#/'); A.evaluate('sync()'); A.wait_for_selector('.thumb[aria-label="Open photo Boiler manual"] img[src^="data:"]',timeout=9000); ck('named by its text, note too','Ring the plumber' in main(A))
+    mine="[...recs.values()].find(r=>(r.words||'').startsWith('Boiler'))"; at=S+'/data/photo-'+A.evaluate(mine+'.id')+'.jpg'
+    ck('preview made upright',A.evaluate(mine+'.photo')=={'w':1500,'h':2000}); till(A,lambda:b'Exif' not in open(at,'rb').read()); ck('tidied copy sent back',True)
+    A.fill('#box','model boiler'); ck('found by its text',A.locator('#main .row').count()==1); A.press('#box','Escape'); A.wait_for_timeout(300)
     # server wiped -> repair keeps data
     ck('backup made',len(glob.glob(S+'/data/backup-*'))==1)
     A.wait_for_timeout(800)
     for f in glob.glob(S+'/data/*.sqlite')+files(): os.remove(f)
     A.reload(); A.wait_for_selector('text=Not paired'); A.goto(U+'#/settings'); A.fill('main form input >> nth=0','correct-horse-battery'); A.click('text="Pair device"'); A.wait_for_selector('text=Inbox')
     A.wait_for_timeout(300); ck('wiped server refilled','Not paired' not in A.inner_text('#top') and not A.evaluate('[...recs.values()].some(r=>r.dirty)'))
-    till(A,lambda:len(files())==3)
-    ck('new server gets the photos again',len(files())==3)
+    till(A,lambda:len(files())==4)
+    ck('new server gets the photos again',len(files())==4)
     for i in range(11): last=raw('pair',{'code':'nope'})[0]
     ck('lockout',last==429)
     for v in (320,390,1100): A.set_viewport_size({'width':v,'height':700}); ck(f'no overflow {v}',A.evaluate('document.documentElement.scrollWidth<=innerWidth'))

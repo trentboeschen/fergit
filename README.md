@@ -16,6 +16,8 @@ Tap the camera to take or choose photos. Anything already typed becomes the note
 
 To keep the text in a photo on iPhone, iPad or Mac, open the photo, select its text, copy it, and tap Paste text. Then you can find the photo by it.
 
+To do it in one go, make the Apple Shortcut described in Settings > Set up the Shortcut. It takes a photo, reads the text and saves both to the Inbox, without opening the app. Scripts can use the same address: `curl -F text='Call Sam' 'ADDRESS'`.
+
 ## Setup
 
 You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl` and `mbstring`, which most hosts have.
