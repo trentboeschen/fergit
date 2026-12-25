@@ -6,12 +6,15 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Runs on shared PHP hosting: no Node, no build step, no long-lived connections. Sync is on change, on focus, and by polling.
 - Plain HTML, CSS and JS, all paths relative so it works in a subfolder. The CSP allows no inline scripts or styles.
 - Never commit `config.php` or anything in `data/` beyond its two guard files.
+- No flourish: no animation, confetti or decoration. The fun is in how quickly notes can be written and found.
+- Only sans fonts: use `--sans` in `app.css`, never serif or monospace.
 
 ## How it works
 - `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
 - Records are `list` (type `kit`, `stash` or `restock`) or `item`. Deletes set `deleted: true` so they sync.
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
+- The one box saves and finds: `matches()` shows results while typing, and Enter always saves.
 - `resolve()` decides where typed text goes. Seed records have fixed ids and `updated: 1` so synced copies always win.
 - The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
 

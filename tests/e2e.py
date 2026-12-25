@@ -80,6 +80,19 @@ with sync_playwright() as p:
     for i in range(11): last=raw('pair',{'code':'nope'})[0]
     ck('lockout',last==429)
     for v in (320,390,1100): A.set_viewport_size({'width':v,'height':700}); ck(f'no overflow {v}',A.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+    # look and feel
+    A.goto(U+'#/settings'); A.click('text=Pair another device'); A.wait_for_selector('.code')
+    fonts=A.evaluate("[...new Set([...document.querySelectorAll('body, body *')].map(n=>getComputedStyle(n).fontFamily))]")
+    ck('only sans fonts '+str(fonts),all(f.endswith('sans-serif') and 'mono' not in f for f in fonts)); A.click('text="Close"'); A.click('[aria-label=Back]')
+    A.click('[aria-label="Start Heading out"]'); A.click('text=Phone'); ck('nothing animates',A.evaluate('document.getAnimations().length')==0); A.click('text="Finish"')
+    # find
+    A.fill('#box','head'); ck('finds lists and items','wireless headphones' in main(A) and 'Heading out' in main(A) and 'Inbox' not in main(A))
+    A.fill('#box','sam chess'); ck('finds by list and text',A.locator('#main .row').count()==1)
+    A.press('#box','ArrowDown'); A.keyboard.press('Enter'); A.wait_for_timeout(60)
+    ck('match opens its list',A.inner_text('h1')=='Gifts for Sam' and A.input_value('#box')=='' and 'chess set' in A.evaluate('document.activeElement.innerText'))
+    A.click('[aria-label=Back]'); A.wait_for_timeout(60); A.evaluate('document.activeElement.blur()'); A.keyboard.type('dentist'); ck('typing anywhere finds',A.locator('#main .row').count()==1)
+    A.keyboard.press('Escape'); ck('escape clears',A.input_value('#box')=='' and 'New list' in main(A))
+    A.keyboard.type('dentist bill'); A.keyboard.press('Enter'); A.wait_for_timeout(60); ck('enter always saves','dentist bill' in main(A) and 'Lists' in main(A))
     errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))

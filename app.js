@@ -25,7 +25,8 @@ const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, 
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 /* ---------- storage: everything in memory, mirrored to IndexedDB ---------- */
-const recs = new Map();
+let index = null;       // lists and items grouped for drawing, rebuilt after any change
+const recs = new (class extends Map { set(k, v) { index = null; return super.set(k, v); } })();
 const meta = { token: '', since: 0, db: '', recent: [] };
 let idb = null;
 const tab = 'BroadcastChannel' in window ? new BroadcastChannel('fergit') : null;
@@ -37,10 +38,9 @@ const openDb = () => new Promise((ok, no) => {
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
 });
 const readAll = store => new Promise((ok, no) => {
-  const s = idb.transaction(store).objectStore(store);
-  const out = [];
-  s.openCursor().onsuccess = e => { const c = e.target.result; if (!c) return ok(out); out.push([c.key, c.value]); c.continue(); };
-  s.transaction.onerror = () => no(s.transaction.error);
+  const t = idb.transaction(store), s = t.objectStore(store), keys = s.getAllKeys(), vals = s.getAll();
+  t.oncomplete = () => ok(keys.result.map((k, i) => [k, vals.result[i]]));
+  t.onerror = t.onabort = () => no(t.error);
 });
 function save(list) {
   if (!idb) return Promise.resolve();
@@ -78,10 +78,22 @@ const TYPES = {
   stash: ['Ideas', 'Saved for a person, event or someday.'],
   restock: ['Restock', 'Things you buy again. Checked items wait to come back.'],
 };
-const alive = kind => [...recs.values()].filter(r => r.kind === kind && !r.deleted);
-const lists = () => alive('list').sort((a, b) => a.created - b.created);
+function grouped() {
+  if (index) return index;
+  const all = [...recs.values()].filter(r => !r.deleted), items = new Map();
+  for (const i of all) {
+    if (i.kind !== 'item') continue;
+    const id = getList(i.list) ? i.list : null;
+    items.has(id) ? items.get(id).push(i) : items.set(id, [i]);
+  }
+  for (const group of items.values()) group.sort((a, b) => a.order - b.order);
+  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items };
+}
+const lists = () => [...grouped().lists];
 const getList = id => { const l = id && recs.get(id); return l && !l.deleted ? l : null; };
-const itemsOf = id => alive('item').filter(i => (getList(i.list) ? i.list : null) === id).sort((a, b) => a.order - b.order);
+const itemsOf = id => [...(grouped().items.get(id) || [])];
+const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
+const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
 const kitItems = l => itemsOf(l.id).filter(i => !i.once || i.once === (l.run || 'next'));
 const kitLeft = l => kitItems(l).filter(i => i.done !== l.run);
 const openItems = l => l.type === 'kit' ? (l.run ? kitLeft(l) : kitItems(l)) : itemsOf(l.id).filter(i => !i.done);
@@ -139,7 +151,8 @@ function resolve(text) {
   }
   const here = getList(view.id) || getList(target);
   if (here) return { list: here, body: text };
-  const known = split(text).map(t => lists().filter(l => l.type === 'restock' && itemsOf(l.id).some(i => norm(i.text) === norm(t))));
+  const shops = lists().filter(l => l.type === 'restock');
+  const known = split(text).map(norm).map(t => shops.filter(l => itemsOf(l.id).some(i => itemKey(i) === t)));
   if (known.length && known.every(k => k.length === 1 && k[0] === known[0][0])) return { list: known[0][0], body: text };
   return { list: null, body: text, prefix: m && m[1].trim(), rest: m && m[2] };
 }
@@ -147,6 +160,7 @@ const split = s => s.split(/,\s+|,(?=\D)|\n/).map(t => t.trim()).filter(Boolean)
 
 function capture(text, force) {
   if (!text.trim()) return;
+  $('box').value = '';
   let r = force ? { list: force, body: (x => x.list === force ? x.body : text.trim())(resolve(text)) } : resolve(text);
   const out = [];
   let l = r.list;
@@ -172,7 +186,7 @@ function capture(text, force) {
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const where = l ? l.name : 'Inbox';
-  if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return done(); }
+  if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
   const undo = commit(out);
   const items = out.filter(o => o.kind === 'item');
   const acts = [['Undo', undo]];
@@ -184,9 +198,8 @@ function capture(text, force) {
     const past = itemsOf(l.id).filter(i => i.once && i.once !== items[0].once && norm(i.text) === norm(items[0].text));
     if (past.length >= 2) { msg = 'You often add ' + items[0].text; acts.unshift(['Always include it', () => commit([{ ...recs.get(items[0].id), once: 0 }])]); }
   }
-  toast(msg, acts); done();
+  toast(msg, acts);
 }
-function done() { $('box').value = ''; drawChips(); }
 
 /* ---------- checking things off ---------- */
 function toggle(i) {
@@ -206,6 +219,42 @@ function finishKit(l) {
   const undo = commit([{ ...l, run: 0 }]);
   toast(l.name + ' finished', [['Undo', undo]]);
   location.hash = '#/';
+}
+
+/* ---------- finding: the box that saves also finds, as you type ---------- */
+let finding = false, reveal = null;
+function matches(text) {
+  const toks = norm(text).split(' ').filter(Boolean);
+  if (toks.join('').length < 2) return [];
+  const has = (key, t) => (' ' + key).includes(' ' + t), all = lists();
+  const found = all.filter(l => toks.every(t => has(norm(l.name), t)));
+  for (const l of [null, ...all]) {
+    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null).filter(i => !i.done) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
+    for (const i of items) {
+      const mine = toks.filter(t => has(itemKey(i), t));
+      if (mine.length && toks.every(t => mine.includes(t) || has(name, t))) found.push(i);
+    }
+  }
+  const put = r => r.kind === 'item' && r.done ? 1 : 0;
+  return found.sort((a, b) => put(a) - put(b)).slice(0, 12);
+}
+function openMatch(r) {
+  $('box').value = '';
+  const id = r.kind === 'list' ? r.id : getList(r.list) ? r.list : null;
+  if (!id) { render(); return editItem(r); }
+  reveal = r.kind === 'item' ? r : null;
+  if (view.id === id) route(); else location.hash = '#/l/' + id;
+}
+const matchRow = r => {
+  const l = r.kind === 'list' ? r : getList(r.list);
+  return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
+    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : r.text, r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))));
+};
+function typed() {
+  const main = $('main'), found = matches($('box').value);
+  if (found.length) { main.replaceChildren(block('Found', found.map(matchRow))); main.scrollTop = 0; finding = true; }
+  else if (finding) return render();
+  drawChips();
 }
 
 /* ---------- drawing ---------- */
@@ -305,10 +354,10 @@ function drawChips() {
     return box.replaceChildren(chip('Every time', mode === 'always', set('always')), chip(l.run ? 'Just this time' : 'Next time only', mode === 'once', set('once')));
   }
   const r = text.trim() ? resolve(text) : { list: getList(target) };
-  const last = split(r.body || '').pop() || '';
-  const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => norm(i.text).startsWith(norm(last))) ? 1e5 : 0)
+  const last = norm(split(r.body || '').pop() || '');
+  const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => itemKey(i).startsWith(last)) ? 1e5 : 0)
     + (x.type === 'kit' && x.run ? 1e4 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
-  const chips = lists().sort((a, b) => score(b) - score(a)).slice(0, 12).map(x => chip(x.name, r.list === x, () => {
+  const chips = lists().map(x => [score(x), x]).sort((a, b) => b[0] - a[0]).slice(0, 12).map(([, x]) => chip(x.name, r.list === x, () => {
     if ($('box').value.trim()) capture($('box').value, x);
     else { target = target === x.id ? null : x.id; drawChips(); $('box').focus(); }
   }));
@@ -320,7 +369,11 @@ function render() {
   if (view.id && !getList(view.id)) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
   const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
   drawTop();
-  if (view.name !== 'settings') main.replaceChildren(...(view.id ? drawList(getList(view.id)) : drawHome()));
+  if (view.name !== 'settings') {
+    const found = matches($('box').value);
+    finding = found.length > 0;
+    main.replaceChildren(...(finding ? [block('Found', found.map(matchRow))] : view.id ? drawList(getList(view.id)) : drawHome()));
+  }
   $('dock').hidden = view.name === 'settings';
   drawChips(); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
@@ -328,8 +381,11 @@ function render() {
 function route() {
   const h = location.hash.slice(2).split('/');
   view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1] } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
-  target = null; kitMode = ''; openDone = false;
+  target = null; kitMode = ''; openDone = !!(reveal && reveal.done);
   render(); $('main').scrollTop = 0;
+  const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
+  if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); }
+  reveal = null;
   if (view.name === 'settings') drawSettings(h[0] === 'pair' ? h[1] : '');
 }
 
@@ -486,8 +542,11 @@ function drawSettings(code = '') {
   out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
 }
+/* Only this sheet needs the QR library, so it isn't loaded at startup. */
+const loadQr = () => window.qrcode ? Promise.resolve() : new Promise((ok, no) => document.head.append(el('script', { src: 'qrcode.js', onload: ok, onerror: no })));
 async function pairSheet() {
   try {
+    await loadQr();
     const { code } = await api('code');
     const link = location.href.split(/[?#]/)[0] + '#/pair/' + code;
     const q = qrcode(0, 'M'); q.addData(link); q.make();
@@ -519,13 +578,26 @@ async function restore(e) {
 }
 
 /* ---------- start ---------- */
-$('dock').addEventListener('submit', e => { e.preventDefault(); capture($('box').value); $('box').focus(); });
-$('box').addEventListener('input', drawChips);
+$('dock').addEventListener('submit', e => { e.preventDefault();
+  capture($('box').value); $('box').focus();
+});
+/* iOS only shows pressed styles when something listens for touches. */
+document.addEventListener('touchstart', () => {}, { passive: true });
+$('box').addEventListener('input', typed);
 $('box').addEventListener('paste', e => {
   const t = e.clipboardData.getData('text'); if (!/\n/.test(t.trim())) return;
-  e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); drawChips();
+  e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); typed();
 });
-document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT/.test(document.activeElement.tagName) && !sheet.open && view.name !== 'settings') { e.preventDefault(); $('box').focus(); } });
+/* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it. */
+document.addEventListener('keydown', e => {
+  if (sheet.open || view.name === 'settings' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  const box = $('box'), at = document.activeElement;
+  if (e.key === 'Escape' && box.value) { box.value = ''; typed(); box.focus(); }
+  else if (finding && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    const all = [box, ...$('main').querySelectorAll('.go')], n = all.length;
+    e.preventDefault(); all[(Math.max(0, all.indexOf(at)) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); box.focus(); }
+});
 addEventListener('hashchange', route);
 if (window.visualViewport) {
   const vv = visualViewport, fit = () => {
@@ -544,7 +616,7 @@ if (tab) tab.onmessage = async () => { await load(); render(); };
   const p = new URLSearchParams(location.search), shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean);
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   route();
-  if (shared.length) { $('box').value = [...new Set(shared)].join(' ').replace(/\s*\n\s*/g, ' '); drawChips(); }
+  if (shared.length) { $('box').value = [...new Set(shared)].join(' ').replace(/\s*\n\s*/g, ' '); typed(); }
   if (view.name === 'home' && !lists().some(l => l.run)) $('box').focus();
   sync();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
