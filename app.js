@@ -60,9 +60,11 @@ function nameOf(url) {
 }
 const linkName = (i, url) => i.names && i.names[url] ? [i.names[url], new URL(href(url)).hostname.replace(/^(www|m)\./, '')] : nameOf(url);
 /* An item as readable words, for messages, labels and finding. */
-const say = i => pieces(i.text).map(p => p.url ? linkName(i, p.url)[0] : p).join('');
+const say = i => pieces(i.text).map(p => p.url ? linkName(i, p.url)[0] : p).join('') || photoName(i);
+/* A photo needs no name: the first line of its text will do. */
+const photoName = i => { const t = (i.words || '').split('\n').map(s => s.trim()).find(Boolean) || 'Photo'; return t.length > 60 ? t.slice(0, 59) + '…' : t; };
 /* An item as elements. Inside a button the links can't be links, so they are only text. */
-const pretty = (i, live) => pieces(i.text).flatMap(p => {
+const pretty = (i, live) => !i.text ? [photoName(i)] : pieces(i.text).flatMap(p => {
   if (!p.url) return p;
   const [name, site] = linkName(i, p.url);
   return [live ? el('a', { href: href(p.url), target: '_blank', rel: 'noopener noreferrer' }, name) : name, site && el('span', { class: 'site' }, ' ' + site)];
@@ -99,6 +101,111 @@ function save(list) {
 async function load() {
   for (const [k, v] of await readAll('meta')) meta[k] = v;
   for (const [, r] of await readAll('recs')) { const h = recs.get(r.id); if (!h || r.updated >= h.updated) recs.set(r.id, r); }
+}
+
+/* ---------- photos: the item holds a small square, the picture itself is kept apart ----------
+   Its own database, because a new version of the main one would hang behind any tab still open on the old app. */
+let pics = null;
+const openPics = () => pics = pics || new Promise((ok, no) => {
+  const r = indexedDB.open('fergit-photos', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('bytes'); r.result.createObjectStore('sent'); };
+  r.onsuccess = () => { r.result.onclose = () => pics = null; ok(r.result); };
+  r.onerror = () => { pics = null; no(r.error); };
+});
+async function inPics(mode, fn) {
+  const db = await openPics();
+  return new Promise((ok, no) => {
+    const t = db.transaction(['bytes', 'sent'], mode), r = fn(t.objectStore('bytes'), t.objectStore('sent'));
+    t.oncomplete = () => ok(r && r.result); t.onerror = t.onabort = () => no(t.error);
+  });
+}
+/* Drawing it again makes it small, turns it upright, and drops the location the camera saved in it. */
+async function shrink(file) {
+  const img = new Image(), url = URL.createObjectURL(file);
+  try {
+    await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+    const W = img.naturalWidth, H = img.naturalHeight, side = Math.min(W, H), k = Math.min(1, 2000 / Math.max(W, H));
+    const draw = (w, h, sx, sy, sw, sh) => {
+      const c = el('canvas', { width: w, height: h }), x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high';
+      x.drawImage(img, sx, sy, sw, sh, 0, 0, w, h); return c;
+    };
+    const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+    const blob = await new Promise(ok => draw(w, h, 0, 0, W, H).toBlob(ok, 'image/jpeg', .72));
+    return { bytes: await blob.arrayBuffer(), photo: { w, h }, thumb: draw(120, 120, (W - side) / 2, (H - side) / 2, side, side).toDataURL('image/jpeg', .6) };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function addPhotos(files) {
+  if (!files.length) return;
+  /* Anything already typed goes with the photo, and says where it belongs. */
+  const text = $('box').value, r = text.trim() ? resolve(text) : { list: getList(view.id) || getList(target), body: '' };
+  const l = r.make ? newList('stash', r.make) : r.list, once = onceFor(l), out = [];
+  $('box').value = ''; typed(); toast(files.length > 1 ? 'Saving ' + files.length + ' photos' : 'Saving photo');
+  let wrong = '';
+  for (const f of files) {
+    let p; try { p = await shrink(f); } catch { wrong = 'This browser can’t open that picture.'; continue; }
+    const i = newItem(l ? l.id : null, r.body, { ...once, photo: p.photo, thumb: p.thumb });
+    try { await inPics('readwrite', bytes => { bytes.put(p.bytes, i.id); }); out.push(i); }
+    catch { wrong = 'This device could not save that photo. Is its storage full?'; }
+  }
+  if (!out.length) { if (!$('box').value) $('box').value = text; typed(); return toast(wrong); }
+  if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
+  const undo = commit(r.make ? [l, ...out] : out);
+  toast(wrong || (out.length > 1 ? out.length + ' photos' : r.body ? say(out[0]) : 'Photo') + ' added to ' + (l ? l.name : 'Inbox') + (once.once === 'next' ? ' for next time' : ''), [['Undo', undo]]);
+}
+/* The full picture, from this device or else from the server. */
+async function photoBytes(id) {
+  const have = await inPics('readonly', bytes => bytes.get(id)).catch(() => null);
+  if (have || !meta.token) return have;
+  const got = await send('photo', JSON.stringify({ id })).then(r => r.arrayBuffer());
+  await inPics('readwrite', (bytes, sent) => { bytes.put(got, id); sent.put(meta.db, id); }).catch(() => {});
+  return got;
+}
+/* After a sync: send photos this server doesn't have, then fetch the newest unfinished ones so they open offline.
+   'sent' holds the database id each photo went to, so a new server gets them all again. */
+let moving = false, stuck = '';
+const waits = new Map();
+async function movePhotos() {
+  if (moving || !meta.token || !meta.db) return;
+  moving = true;
+  try {
+    const have = new Set(await inPics('readonly', bytes => bytes.getAllKeys())), old = Date.now() - 30 * 864e5;
+    const sentIds = await inPics('readonly', (bytes, sent) => sent.getAllKeys()), sentTo = await inPics('readonly', (bytes, sent) => sent.getAll());
+    const sent = new Map(sentIds.map((k, n) => [k, sentTo[n]]));
+    const gone = [...have].filter(id => recs.has(id) && recs.get(id).deleted && recs.get(id).updated < old);
+    if (gone.length) await inPics('readwrite', (bytes, s) => { for (const id of gone) { bytes.delete(id); s.delete(id); } });
+    const live = [...recs.values()].filter(r => r.photo && !r.deleted).sort((a, b) => b.created - a.created);
+    const todo = [...live.filter(r => have.has(r.id) && sent.get(r.id) !== meta.db), ...live.filter(r => !r.done).slice(0, 100).filter(r => !have.has(r.id))];
+    let trouble = todo.length ? stuck : '';
+    for (const { id } of todo) {
+      if (Date.now() < (waits.get(id) || 0)) continue;
+      try {
+        if (have.has(id)) {
+          const to = meta.db, bytes = await inPics('readonly', b => b.get(id));
+          await send('photo-save&id=' + id, bytes, 'image/jpeg');
+          await inPics('readwrite', (b, s) => { s.put(to, id); });
+        } else if (await photoBytes(id)) have.add(id);
+        trouble = '';
+      } catch (e) {
+        if (!e.status) throw e;
+        waits.set(id, Date.now() + 60000);
+        if (have.has(id)) trouble = e.message;
+      }
+    }
+    /* A photo from a Shortcut has no preview yet. Make one, and send back a copy like the ones taken here. */
+    for (const { id } of live.filter(r => !r.thumb && have.has(r.id))) {
+      if (waits.get(id) === Infinity) continue;
+      try {
+        const p = await shrink(new Blob([await inPics('readonly', b => b.get(id))])), now = recs.get(id);
+        if (now.deleted || now.thumb) continue;
+        await inPics('readwrite', (b, s) => { b.put(p.bytes, id); s.delete(id); });
+        write([{ ...now, photo: p.photo, thumb: p.thumb }]);
+      } catch { waits.set(id, Infinity); }
+    }
+    stuck = trouble;
+    if (state === 'ok' || state === 'error') setState(stuck ? 'error' : 'ok', stuck);
+  } catch { /* offline: the next sync tries again */ }
+  moving = false;
 }
 
 /* Every change goes through here. Returns a function that undoes it. */
@@ -139,7 +246,7 @@ const itemsOf = id => [...(grouped().items.get(id) || [])];
 const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
 const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
 const findable = new WeakMap();
-const findKey = i => { let k = findable.get(i); if (k == null) findable.set(i, k = urlsIn(i.text).length ? norm(say(i)) + ' ' + itemKey(i) : itemKey(i)); return k; };
+const findKey = i => { let k = findable.get(i); if (k == null) findable.set(i, k = i.photo ? norm(['photo', say(i), i.text, i.words || ''].join(' ')) : urlsIn(i.text).length ? norm(say(i)) + ' ' + itemKey(i) : itemKey(i)); return k; };
 const kitItems = l => itemsOf(l.id).filter(i => !i.once || i.once === (l.run || 'next'));
 const kitLeft = l => kitItems(l).filter(i => i.done !== l.run);
 const openItems = l => l.type === 'kit' ? (l.run ? kitLeft(l) : kitItems(l)) : itemsOf(l.id).filter(i => !i.done);
@@ -205,6 +312,8 @@ function resolve(text) {
 /* Commas inside an address don't separate things. */
 const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).join('').split(/,\s+|,(?=\D)|\n/).map(t => t.replace(/\0/g, ',').trim()).filter(Boolean);
 
+/* On a checklist, whether something new is for every time or only for one. */
+const onceFor = l => l && l.type === 'kit' && !(view.id === l.id && (kitMode || (l.run ? 'once' : 'always')) === 'always') ? { once: l.run || 'next' } : {};
 const shared = {};      // titles that came along with a shared address
 function capture(text, force) {
   if (!text.trim()) return;
@@ -223,12 +332,8 @@ function capture(text, force) {
       if (same) { if (same.done) out.push({ ...same, done: 0 }); else already++; continue; }
       if (kept.includes(norm(t))) continue;
     }
-    let more = {};
-    if (l && l.type === 'kit') {
-      if (kitItems(l).some(i => norm(i.text) === norm(t))) { already++; continue; }
-      const always = view.id === l.id ? (kitMode || (l.run ? 'once' : 'always')) === 'always' : false;
-      if (!always) more.once = l.run || 'next';
-    }
+    if (l && l.type === 'kit' && kitItems(l).some(i => norm(i.text) === norm(t))) { already++; continue; }
+    const more = onceFor(l);
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
     if (url) more.names = { [url]: shared[url] };
@@ -298,7 +403,8 @@ function openMatch(r) {
 const matchRow = r => {
   const l = r.kind === 'list' ? r : getList(r.list);
   return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
-    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))));
+    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))),
+    r.thumb && el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(r), onclick: () => editItem(r) }, el('img', { src: r.thumb, alt: '' })));
 };
 function typed() {
   const main = $('main'), found = matches($('box').value);
@@ -326,7 +432,8 @@ function itemRow(i, l, opts = {}) {
     linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label)
       : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label)
         : el('button', { ...box, class: 'go', onclick: act }, tick(), label),
-    btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
+    i.photo ? el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(i), onclick: () => editItem(i), 'data-k': 'e' + i.id }, el('img', { src: i.thumb, alt: '' }))
+      : btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
 const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
 const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
@@ -458,8 +565,28 @@ const sheet = $('sheet');
 function openSheet(...kids) { sheet.replaceChildren(...kids); sheet.showModal(); }
 sheet.addEventListener('click', e => { if (e.target === sheet) sheet.close(); });
 
+/* The top of a photo's sheet: the picture, then a place for the text in it. */
+function photoParts(i) {
+  const img = el('img', { src: i.thumb, width: i.photo.w, height: i.photo.h, alt: say(i) }), note = el('p', { class: 'hint', hidden: true });
+  const frame = el('div', { class: 'photo', tabindex: -1, autofocus: true, onclick: () => { if (getSelection().isCollapsed) frame.classList.toggle('full'); } }, img);
+  const words = el('textarea', { rows: 3, maxLength: 10000, value: i.words || '', placeholder: /iPhone|iPad|Mac/.test(navigator.userAgent) ? 'Select the text in the photo, copy it, then tap Paste text.' : 'Text you put here can be found by searching.' });
+  const paste = el('button', { type: 'button', class: 'btn', onclick: async () => {
+    try { const t = (await navigator.clipboard.readText()).trim(); if (t) words.value = [words.value.trim(), t].filter(Boolean).join('\n').slice(0, 10000); }
+    catch { words.focus(); }
+  } }, 'Paste text');
+  const tell = t => { note.textContent = t; note.hidden = false; };
+  photoBytes(i.id).then(b => {
+    if (!b) return tell('The full photo isn’t on this device.');
+    if (!frame.isConnected) return;
+    img.src = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+    sheet.addEventListener('close', () => URL.revokeObjectURL(img.src), { once: true });
+  }, e => tell(e.status === 404 ? 'The full photo is still on the device that took it. Open Fergit there to send it.' : e.status ? e.message : 'Connect to the internet to see the full photo.'));
+  return { words, top: [frame, note], field: el('div', { class: 'f' }, el('label', {}, 'Text in the photo', words), paste) };
+}
+
 function editItem(i) {
   i = recs.get(i.id);
+  const pic = i.photo && photoParts(i);
   let to = getList(i.list) ? i.list : null, once = i.once || 0;
   const text = el('input', { value: i.text, enterKeyHint: 'done' });
   const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' });
@@ -473,11 +600,11 @@ function editItem(i) {
   draw();
   const store = more => {
     const l = getList(to), moved = to !== (getList(i.list) ? i.list : null);
-    commit([{ ...recs.get(i.id), text: text.value.trim() || i.text, list: to, once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, ...(moved ? { done: 0 } : {}), ...more }]);
+    commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, ...(moved ? { done: 0 } : {}), ...more }]);
     sheet.close();
   };
   openSheet(el('form', { onsubmit: e => { e.preventDefault(); store(); } },
-    el('label', { class: 'f' }, 'Item', text), el('div', { class: 'f' }, 'List', pick, often),
+    pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, el('div', { class: 'f' }, 'List', pick, often),
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, 'Save'),
       el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
       el('button', { type: 'button', class: 'btn bad end', onclick: () => { sheet.close(); toast(say(i) + ' deleted', [['Undo', commit([{ ...recs.get(i.id), deleted: true }])]]); } }, 'Delete'))));
@@ -512,8 +639,15 @@ function editList(l) {
 
 /* ---------- sync ---------- */
 let state = 'ok', problem = '', busy = false, again = false, timer, touched = Date.now();
+const post = (what, body, type = 'application/json') => fetch('api/index.php?do=' + what, { method: 'POST', headers: { 'Content-Type': type, 'X-Device-Token': meta.token }, body });
+/* For photos: the answer as it came, or an error like the ones from api(). */
+async function send(what, body, type) {
+  const r = await post(what, body, type);
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'The server refused a photo (' + r.status + ').'), { status: r.status });
+  return r;
+}
 async function api(what, body) {
-  const r = await fetch('api/index.php?do=' + what, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Token': meta.token }, body: JSON.stringify(body || {}) });
+  const r = await post(what, JSON.stringify(body || {}));
   let j; try { j = await r.json(); } catch { j = { error: 'The server sent something unexpected (' + r.status + ').' }; }
   if (!r.ok || j.error) throw Object.assign(new Error(j.error), { status: r.status });
   return j;
@@ -546,7 +680,7 @@ async function sync() {
       if (news) render();
       more = res.more || [...recs.values()].some(r => r.dirty);
     }
-    setState('ok'); nameLinks();
+    setState(stuck ? 'error' : 'ok', stuck); nameLinks(); movePhotos();
   } catch (e) {
     if (e.status === 401) setState('unpaired', e.message);
     else if (e.status) setState('error', e.message);
@@ -610,13 +744,38 @@ function drawSettings(code = '') {
       } }, 'Remove'))))).catch(() => box.replaceChildren(el('p', { class: 'hint pad' }, 'Connect to see your devices.')));
     fill();
     out.push(el('section', {}, el('h2', {}, 'Devices'), box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, 'Pair another device')));
+    out.push(el('section', {}, el('h2', {}, 'Apple Shortcut'), el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
     if (problem) out.push(el('p', { class: 'hint err' }, problem));
   }
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
-  out.push(el('section', {}, el('h2', {}, 'Backup'), el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own.'),
+  out.push(el('section', {}, el('h2', {}, 'Backup'), el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own. An exported file has your notes and small previews, not the full photos.'),
     el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file)));
   out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
+}
+/* iOS only installs a Shortcut file that was signed on a Mac, so this one is made by hand. The address holds a key that can only add. */
+function shortcutSheet() {
+  const spot = el('div', {}, el('button', { type: 'button', class: 'btn', onclick: async () => {
+    try {
+      const { key } = await api('key'), box = el('input', { value: location.href.split(/[?#]/)[0].replace(/[^/]*$/, '') + 'api/index.php?do=add&key=' + key, readOnly: true, 'aria-label': 'Your address', onfocus: e => e.target.select() });
+      const copy = el('button', { type: 'button', class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(box.value); copy.textContent = 'Copied'; } catch { box.focus(); } } }, 'Copy address');
+      spot.replaceChildren(box, copy);
+    } catch (e) { spot.append(el('p', { class: 'hint err' }, e.status ? e.message : 'Connect to the internet to make the address.')); }
+  } }, 'Make my address'));
+  const step = (name, ...how) => el('li', {}, el('b', {}, name), ...how.map(h => typeof h === 'string' ? el('p', {}, h) : h));
+  openSheet(el('h3', {}, 'Apple Shortcut'),
+    el('div', { class: 'f' }, 'Your address', spot),
+    el('p', { class: 'hint' }, 'Keep it to yourself: anyone who has it can add notes, but not read them. To turn it off, remove “Shortcut” under Devices.'),
+    el('p', { class: 'hint' }, 'In the Shortcuts app, make a new shortcut called “Photo note” and add these actions in order:'),
+    el('ol', { class: 'steps' },
+      step('Take Photo'),
+      step('Extract Text from Image', 'Image: Photo'),
+      step('Resize Image', 'Image: Photo, not the text. Width: 1500. Height: Auto.'),
+      step('Convert Image', 'Image: Resized Image. Format: JPEG. Turn off Preserve Metadata.'),
+      step('Get Contents of URL', 'URL: paste your address. Method: POST. Request Body: Form.', 'Add a File field called photo, set to Converted Image.', 'Add a Text field called words, set to Text from Image.'),
+      step('Show Notification', 'Text: Contents of URL')),
+    el('p', { class: 'hint' }, 'Run it once and allow what it asks for. Then add it to your Home Screen or the Action button, or say its name to Siri.'),
+    el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: () => sheet.close() }, 'Close')));
 }
 /* Only this sheet needs the QR library, so it isn't loaded at startup. */
 const loadQr = () => window.qrcode ? Promise.resolve() : new Promise((ok, no) => document.head.append(el('script', { src: 'qrcode.js', onload: ok, onerror: no })));
@@ -657,11 +816,15 @@ async function restore(e) {
 $('dock').addEventListener('submit', e => { e.preventDefault();
   capture($('box').value); $('box').focus();
 });
+$('snap').addEventListener('click', () => $('shot').click());
+$('shot').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addPhotos(files); });
 /* iOS only shows pressed styles when something listens for touches. */
 document.addEventListener('touchstart', () => {}, { passive: true });
 $('box').addEventListener('input', typed);
 $('box').addEventListener('paste', e => {
-  const t = e.clipboardData.getData('text'); if (!/\n/.test(t.trim())) return;
+  const t = e.clipboardData.getData('text'), pictures = [...e.clipboardData.files].filter(f => f.type.startsWith('image/'));
+  if (!t && pictures.length) { e.preventDefault(); return addPhotos(pictures); }
+  if (!/\n/.test(t.trim())) return;
   e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); typed();
 });
 /* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it. */

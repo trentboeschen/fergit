@@ -13,7 +13,14 @@ function out(array $body, int $status = 200): void {
     echo json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
-function fail(int $status, string $message): void { out(['error' => $message], $status); }
+// A Shortcut shows the answer as it comes, so there it is a plain sentence.
+function say(string $message, int $status = 200): void {
+    http_response_code($status);
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $message;
+    exit;
+}
+function fail(int $status, string $message): void { if (($_GET['do'] ?? '') === 'add') say($message, $status); out(['error' => $message], $status); }
 
 set_exception_handler(function ($e) {
     error_log('Fergit: ' . $e->getMessage());
@@ -60,13 +67,35 @@ function transact(callable $fn) {
     catch (Throwable $e) { db()->exec('ROLLBACK'); throw $e; }
 }
 
+// A key that starts with this can only add notes, never read them.
+const ADD_ONLY = 'add-';
+
 function device(): array {
     // A custom header, because many shared hosts strip Authorization.
     $token = $_SERVER['HTTP_X_DEVICE_TOKEN'] ?? '';
+    if (strpos($token, ADD_ONLY) === 0) fail(401, 'This device is not paired.');
+    return holder($token);
+}
+function holder(string $token): array {
     $d = $token === '' ? false : q('SELECT * FROM devices WHERE token = ?', [hash('sha256', $token)])->fetch();
     if (!$d) fail(401, 'This device is not paired.');
     if (time() - $d['seen'] > 60) q('UPDATE devices SET seen = ? WHERE id = ?', [time(), $d['id']]);
     return $d;
+}
+
+// Photos are files, because 14 daily copies of them inside the database would fill the host.
+// The ids are random, so a photo can't be guessed even if .htaccess is ignored.
+function photoPath($id): string {
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) fail(400, 'Bad request.');
+    return DATA . "/photo-$id.jpg";
+}
+// A deleted photo is kept for 30 days, like the copies of the database that may still need it.
+function sweepPhotos(): void {
+    foreach (glob(DATA . '/photo-*.jpg') as $f) {
+        $r = q('SELECT data, updated FROM records WHERE id = ?', [substr(basename($f, '.jpg'), 6)])->fetch();
+        if ($r && $r['updated'] < (time() - 30 * 86400) * 1000 && !empty(json_decode($r['data'], true)['deleted'])) unlink($f);
+    }
+    foreach (glob(DATA . '/photo-*.part') as $f) if (filemtime($f) < time() - 86400) unlink($f);
 }
 
 function backup(): void {
@@ -78,6 +107,7 @@ function backup(): void {
         $old = glob(DATA . '/backup-*.sqlite');
         sort($old);
         foreach (array_slice($old, 0, -14) as $f) unlink($f);
+        sweepPhotos();
     } catch (Throwable $e) { error_log('Fergit backup: ' . $e->getMessage()); }
 }
 
@@ -177,6 +207,53 @@ require __DIR__ . '/../config.php';
 if (strlen(SETUP_CODE) < 12) fail(503, 'Set your own SETUP_CODE (12 or more characters) in config.php first.');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') out(['ok' => true, 'message' => 'The sync server is running.']);
 
+// Adds one note to the Inbox, for Shortcuts and scripts. It takes a form with any of: text (the note), photo (a JPEG file), words (the text in the photo).
+if (($_GET['do'] ?? '') === 'add') {
+    $key = $_GET['key'] ?? '';
+    if (!is_string($key) || strpos($key, ADD_ONLY) !== 0) fail(401, 'This address is not complete. Copy it from Fergit again.');
+    holder($key);
+    // Cut by characters, or by nothing at all when the text isn't valid.
+    $field = function (string $name, int $max): string {
+        $v = $_POST[$name] ?? '';
+        return is_string($v) && preg_match('/^.{0,' . $max . '}/us', trim($v), $m) ? $m[0] : '';
+    };
+    $id = bin2hex(random_bytes(12));
+    $now = (int)(microtime(true) * 1000);
+    $data = ['list' => null, 'text' => preg_replace('/\s+/u', ' ', $field('text', 2000)), 'created' => $now, 'order' => $now, 'done' => 0];
+    $f = $_FILES['photo'] ?? null;
+    if ($f && $f['error'] !== UPLOAD_ERR_NO_FILE) {
+        if (in_array($f['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)) fail(413, 'That photo is too big for this host. Set a smaller width in Resize Image.');
+        $size = $f['error'] === UPLOAD_ERR_OK ? @getimagesize($f['tmp_name']) : false;
+        if (!$size || $size[2] !== IMAGETYPE_JPEG) fail(400, 'The photo did not arrive as a JPEG. Check the Convert Image step.');
+        if (!move_uploaded_file($f['tmp_name'], photoPath($id))) fail(507, 'The server could not save the photo. Its storage may be full.');
+        // An empty preview asks the first device that sees the photo to make one, since PHP may have no image tools here.
+        $data += ['photo' => ['w' => $size[0], 'h' => $size[1]], 'thumb' => '', 'words' => $field('words', 10000)];
+    } elseif ($data['text'] === '') {
+        // Text without its photo is still worth keeping.
+        $data['text'] = trim(preg_replace('/\s+/u', ' ', $field('words', 2000)));
+        if ($data['text'] === '') fail(400, 'Nothing arrived. Check the photo and words fields.');
+    }
+    transact(function () use ($id, $data, $now) {
+        $seq = (int)(meta('seq') ?? 0) + 1;
+        q('INSERT INTO records (id, kind, data, updated, seq) VALUES (?, ?, ?, ?, ?)', [$id, 'item', json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $now, $seq]);
+        setMeta('seq', (string)$seq);
+    });
+    say(isset($data['photo']) ? 'Photo added to Inbox' : 'Added to Inbox');
+}
+
+// A photo arrives as plain bytes, so it is handled before anything is read as JSON.
+if (($_GET['do'] ?? '') === 'photo-save') {
+    device();
+    $path = photoPath($_GET['id'] ?? null);
+    $bytes = (string)file_get_contents('php://input');
+    if (strlen($bytes) > 8388608) fail(413, 'That photo is too big.');
+    if (substr($bytes, 0, 3) !== "\xFF\xD8\xFF") fail(400, 'The photo did not arrive. This host may limit the size of uploads.');
+    // Written beside it and then renamed, so a dropped upload never leaves half a photo.
+    $part = $path . '.' . bin2hex(random_bytes(4)) . '.part';
+    if (@file_put_contents($part, $bytes) !== strlen($bytes) || !rename($part, $path)) { @unlink($part); fail(507, 'The server could not save a photo. Its storage may be full.'); }
+    out(['ok' => true]);
+}
+
 $in = json_decode(file_get_contents('php://input'), true);
 if (!is_array($in)) fail(400, 'Bad request.');
 
@@ -212,6 +289,12 @@ case 'code':
     setMeta('pair', hash('sha256', $code) . ':' . (time() + 600));
     out(['code' => $code]);
 
+case 'key':
+    device();
+    $key = ADD_ONLY . bin2hex(random_bytes(24));
+    q('INSERT INTO devices (name, token, created, seen) VALUES (?, ?, ?, ?)', ['Shortcut', hash('sha256', $key), time(), time()]);
+    out(['key' => $key]);
+
 case 'devices':
     $me = device();
     $rows = q('SELECT id, name, seen FROM devices ORDER BY seen DESC')->fetchAll();
@@ -223,6 +306,15 @@ case 'revoke':
     device();
     q('DELETE FROM devices WHERE id = ?', [(int)($in['id'] ?? 0)]);
     out(['ok' => true]);
+
+case 'photo':
+    device();
+    $path = photoPath($in['id'] ?? null);
+    if (!is_file($path)) fail(404, 'That photo is not on the server yet.');
+    header('Content-Type: image/jpeg');
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
+    exit;
 
 case 'title':
     device();
@@ -246,7 +338,7 @@ case 'sync':
             $id = $c['id'] ?? null; $kind = $c['kind'] ?? null; $data = $c['data'] ?? null;
             if (!is_string($id) || $id === '' || strlen($id) > 64 || !in_array($kind, ['list', 'item'], true) || !is_array($data)) continue;
             $json = json_encode((object)$data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            if ($json === false || strlen($json) > 20000) continue;
+            if ($json === false || strlen($json) > 60000) continue;
             $updated = (int)($c['updated'] ?? 0);
             $have = q('SELECT updated FROM records WHERE id = ?', [$id])->fetchColumn();
             if ($have !== false && (int)$have >= $updated) continue;
