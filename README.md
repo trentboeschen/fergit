@@ -8,6 +8,8 @@ Fast lists of things to remember. A single-user, offline-first PWA with a small 
 
 Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file an idea for Sam.
 
+The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
+
 ## Setup
 
 You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS.

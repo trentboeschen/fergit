@@ -160,6 +160,7 @@ const split = s => s.split(/,\s+|,(?=\D)|\n/).map(t => t.trim()).filter(Boolean)
 
 function capture(text, force) {
   if (!text.trim()) return;
+  $('box').value = '';
   let r = force ? { list: force, body: (x => x.list === force ? x.body : text.trim())(resolve(text)) } : resolve(text);
   const out = [];
   let l = r.list;
@@ -185,7 +186,7 @@ function capture(text, force) {
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const where = l ? l.name : 'Inbox';
-  if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return done(); }
+  if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
   const undo = commit(out);
   const items = out.filter(o => o.kind === 'item');
   const acts = [['Undo', undo]];
@@ -197,23 +198,16 @@ function capture(text, force) {
     const past = itemsOf(l.id).filter(i => i.once && i.once !== items[0].once && norm(i.text) === norm(items[0].text));
     if (past.length >= 2) { msg = 'You often add ' + items[0].text; acts.unshift(['Always include it', () => commit([{ ...recs.get(items[0].id), once: 0 }])]); }
   }
-  toast(msg, acts); done();
+  toast(msg, acts);
 }
-function done() { $('box').value = ''; drawChips(); }
 
 /* ---------- checking things off ---------- */
-function toggle(i, box) {
-  const l = getList(i.list), kit = l && l.type === 'kit', at = box.getBoundingClientRect();
-  if (kit) {
-    const on = i.done !== l.run, last = on && kitLeft(l).length === 1;
-    commit([{ ...i, done: on ? l.run : 0 }]);
-    if (on) cheer(at, 'kit', last);
-    return;
-  }
+function toggle(i) {
+  const l = getList(i.list);
+  if (l && l.type === 'kit') { commit([{ ...i, done: i.done === l.run ? 0 : l.run }]); return; }
   const next = { ...i, done: i.done ? 0 : Date.now() };
   if (!i.done && l && l.type === 'restock') next.bought = [...(i.bought || []), Date.now()].slice(-20);
   const undo = commit([next]);
-  if (next.done) cheer(at, l ? l.type : 'inbox');
   if (next.done) toast(i.text + (l && l.type === 'restock' ? ' put away until next time' : ' done'), [['Undo', undo]]);
 }
 function startKit(l) {
@@ -227,60 +221,40 @@ function finishKit(l) {
   location.hash = '#/';
 }
 
-/* ---------- motion: always runs after the change is saved and drawn, so it never holds anything up ---------- */
-const still = matchMedia('(prefers-reduced-motion: reduce)');
-const SPRING = 'cubic-bezier(.2, 1.5, .4, 1)', GLIDE = 'cubic-bezier(.2, .8, .2, 1)';
-const move = (n, frames, duration, easing = GLIDE) => still.matches ? null : n.animate(frames, { duration, easing });
-
-function cheer(at, type, big) {
-  if (navigator.vibrate) navigator.vibrate(big ? [12, 40, 24] : 8);
-  if (still.matches) return;
-  const fx = el('div', { class: 'fx ' + type, 'aria-hidden': 'true' }), pop = el('span', { class: 'tick' }, svg(I.tick));
-  fx.style.left = at.left + at.width / 2 + 'px'; fx.style.top = at.top + at.height / 2 + 'px';
-  fx.append(pop); document.body.append(fx);
-  move(pop, [{ transform: 'scale(.6)', opacity: 1 }, { transform: 'scale(1.35)', opacity: 1, offset: .45 }, { transform: 'scale(1)', opacity: 0 }], 340);
-  const n = big ? 36 : 8;
-  for (let k = 0; k < n; k++) {
-    const dot = el('i', { class: big ? 'c' + k % 5 : '' }), turn = 2 * Math.PI * (k + Math.random() * .6) / n, far = big ? 70 + Math.random() * 130 : 24 + Math.random() * 12;
-    const x = Math.cos(turn) * far, y = Math.sin(turn) * far;
-    fx.append(dot);
-    move(dot, [{ transform: 'scale(1)', opacity: 1, easing: GLIDE }, { transform: `translate(${x}px, ${y}px) rotate(${x * 3}deg)`, opacity: 1, offset: .5, easing: 'ease-in' },
-      { transform: `translate(${x * 1.1}px, ${y + (big ? 90 : 4)}px) rotate(${x * 5}deg) scale(.3)`, opacity: 0 }], big ? 1000 : 380, 'linear');
+/* ---------- finding: the box that saves also finds, as you type ---------- */
+let finding = false, reveal = null;
+function matches(text) {
+  const toks = norm(text).split(' ').filter(Boolean);
+  if (toks.join('').length < 2) return [];
+  const has = (key, t) => (' ' + key).includes(' ' + t), all = lists();
+  const found = all.filter(l => toks.every(t => has(norm(l.name), t)));
+  for (const l of [null, ...all]) {
+    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null).filter(i => !i.done) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
+    for (const i of items) {
+      const mine = toks.filter(t => has(itemKey(i), t));
+      if (mine.length && toks.every(t => mine.includes(t) || has(name, t))) found.push(i);
+    }
   }
-  setTimeout(() => fx.remove(), big ? 980 : 360);
+  const put = r => r.kind === 'item' && r.done ? 1 : 0;
+  return found.sort((a, b) => put(a) - put(b)).slice(0, 12);
 }
-
-/* Remembers where things were, then after a redraw slides them from there. */
-function snapshot() {
-  const main = $('main'), rows = main.querySelectorAll('[data-r]');
-  if (still.matches || rows.length > 300) return null;
-  const was = { top: new Map(), row: new Map(), count: new Map(), bar: new Map() };
-  for (const n of main.children) if (n.dataset.s) was.top.set(n.dataset.s, n.getBoundingClientRect().top);
-  for (const n of rows) {
-    const s = n.closest('[data-s]'), c = n.querySelector('.count');
-    was.row.set(n.dataset.r, { s: s.dataset.s, y: n.getBoundingClientRect().top - s.getBoundingClientRect().top });
-    if (c) was.count.set(n.dataset.r, c.textContent);
-  }
-  for (const n of main.querySelectorAll('[data-b]')) was.bar.set(n.dataset.b, n.firstChild.style.width);
-  return was;
+function openMatch(r) {
+  $('box').value = '';
+  const id = r.kind === 'list' ? r.id : getList(r.list) ? r.list : null;
+  if (!id) { render(); return editItem(r); }
+  reveal = r.kind === 'item' ? r : null;
+  if (view.id === id) route(); else location.hash = '#/l/' + id;
 }
-function settle(was) {
-  const main = $('main'), jobs = [], y = n => n.getBoundingClientRect().top;
-  const appear = n => jobs.push([n, [{ transform: 'translateY(16px) scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }], 240, SPRING]);
-  const slide = (n, d) => Math.abs(d) > 1 && jobs.push([n, [{ transform: `translateY(${d}px)` }, { transform: 'none' }], 220]);
-  /* Measure everything first and animate after, so the browser lays the page out once. */
-  for (const n of main.children) if (n.dataset.s) was.top.has(n.dataset.s) ? slide(n, was.top.get(n.dataset.s) - y(n)) : appear(n);
-  for (const n of main.querySelectorAll('[data-r]')) {
-    const s = n.closest('[data-s]'), old = was.row.get(n.dataset.r), c = n.querySelector('.count');
-    if (!was.top.has(s.dataset.s)) continue;
-    if (!old || old.s !== s.dataset.s) appear(n); else slide(n, old.y - (y(n) - y(s)));
-    if (c && c.textContent && was.count.has(n.dataset.r) && was.count.get(n.dataset.r) !== c.textContent) jobs.push([c, [{ transform: 'scale(1.5)' }, { transform: 'none' }], 320, SPRING]);
-  }
-  for (const n of main.querySelectorAll('[data-b]')) {
-    const from = was.bar.get(n.dataset.b), to = n.firstChild.style.width;
-    if (from && from !== to) jobs.push([n.firstChild, [{ width: from }, { width: to }], 320]);
-  }
-  for (const j of jobs) move(...j);
+const matchRow = r => {
+  const l = r.kind === 'list' ? r : getList(r.list);
+  return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
+    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : r.text, r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))));
+};
+function typed() {
+  const main = $('main'), found = matches($('box').value);
+  if (found.length) { main.replaceChildren(block('Found', found.map(matchRow))); main.scrollTop = 0; finding = true; }
+  else if (finding) return render();
+  drawChips();
 }
 
 /* ---------- drawing ---------- */
@@ -293,20 +267,20 @@ function itemRow(i, l, opts = {}) {
   const idle = type === 'kit' && !l.run;
   const asleep = type === 'restock' && i.done;
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
-  return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}`, 'data-r': i.id },
+  return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}` },
     idle ? el('button', { type: 'button', class: 'go', onclick: () => editItem(i), 'data-k': 't' + i.id }, el('span', { class: 'label' }, i.text, tag && el('small', {}, tag)))
-      : el('button', { type: 'button', class: 'go', role: 'checkbox', 'aria-checked': String(on), onclick: e => toggle(recs.get(i.id), e.currentTarget.firstChild), 'data-k': 't' + i.id },
+      : el('button', { type: 'button', class: 'go', role: 'checkbox', 'aria-checked': String(on), onclick: () => toggle(recs.get(i.id)), 'data-k': 't' + i.id },
         el('span', { class: 'tick' }, svg(I.tick)), el('span', { class: 'label' }, i.text, tag && el('small', {}, tag))),
     btnIcon(I.more, 'Edit ' + i.text, () => editItem(i), 'e' + i.id));
 }
-const block = (title, rows, side) => el('section', { 'data-s': title || 'main' }, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
-const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit', 'data-b': l.id }, b); };
+const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
+const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
 
 function drawHome() {
   const out = [], all = lists();
   for (const l of all.filter(l => l.type === 'kit' && l.run)) {
     const left = kitLeft(l);
-    out.push(el('section', { 'data-s': l.id },
+    out.push(el('section', {},
       el('h2', {}, el('button', { type: 'button', class: 'plain', onclick: () => location.hash = '#/l/' + l.id }, l.name), el('span', { class: 'note' }, left.length ? left.length + ' left' : 'All set')),
       progress(l),
       left.length ? el('div', { class: 'rows' }, left.map(i => itemRow(i, l)))
@@ -318,10 +292,10 @@ function drawHome() {
   if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row' },
     el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
       el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
-  out.push(block('Lists', all.filter(l => !(l.type === 'kit' && l.run)).map(l => el('div', { class: 'row', 'data-r': l.id },
+  out.push(block('Lists', all.filter(l => !(l.type === 'kit' && l.run)).map(l => el('div', { class: 'row' },
     el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
       el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
-    l.type === 'kit' && el('button', { type: 'button', class: 'btn small start', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'))),
+    l.type === 'kit' && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'))),
   el('button', { type: 'button', onclick: () => editList(null) }, 'New list')));
   return out;
 }
@@ -391,25 +365,27 @@ function drawChips() {
   box.replaceChildren(...chips); box.scrollLeft = 0;
 }
 
-let drawn = '';
 function render() {
   if (view.id && !getList(view.id)) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
   const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
-  const here = view.name + (view.id || ''), was = drawn === here && view.name !== 'settings' ? snapshot() : null;
   drawTop();
-  if (view.name !== 'settings') main.replaceChildren(...(view.id ? drawList(getList(view.id)) : drawHome()));
+  if (view.name !== 'settings') {
+    const found = matches($('box').value);
+    finding = found.length > 0;
+    main.replaceChildren(...(finding ? [block('Found', found.map(matchRow))] : view.id ? drawList(getList(view.id)) : drawHome()));
+  }
   $('dock').hidden = view.name === 'settings';
   drawChips(); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
-  if (was) settle(was);
-  else if (drawn && drawn !== here) move(main, [{ transform: `translateX(${view.name === 'home' ? -18 : 18}px)`, opacity: .3 }, { transform: 'none', opacity: 1 }], 160);
-  drawn = here;
 }
 function route() {
   const h = location.hash.slice(2).split('/');
   view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1] } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
-  target = null; kitMode = ''; openDone = false;
+  target = null; kitMode = ''; openDone = !!(reveal && reveal.done);
   render(); $('main').scrollTop = 0;
+  const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
+  if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); }
+  reveal = null;
   if (view.name === 'settings') drawSettings(h[0] === 'pair' ? h[1] : '');
 }
 
@@ -603,17 +579,25 @@ async function restore(e) {
 
 /* ---------- start ---------- */
 $('dock').addEventListener('submit', e => { e.preventDefault();
-  if ($('box').value.trim()) move($('add').firstElementChild, [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-34px)', opacity: 0, offset: .45 }, { transform: 'translateY(26px)', opacity: 0, offset: .46 }, { transform: 'none', opacity: 1 }], 320);
   capture($('box').value); $('box').focus();
 });
 /* iOS only shows pressed styles when something listens for touches. */
 document.addEventListener('touchstart', () => {}, { passive: true });
-$('box').addEventListener('input', drawChips);
+$('box').addEventListener('input', typed);
 $('box').addEventListener('paste', e => {
   const t = e.clipboardData.getData('text'); if (!/\n/.test(t.trim())) return;
-  e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); drawChips();
+  e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); typed();
 });
-document.addEventListener('keydown', e => { if (e.key === '/' && !/INPUT/.test(document.activeElement.tagName) && !sheet.open && view.name !== 'settings') { e.preventDefault(); $('box').focus(); } });
+/* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it. */
+document.addEventListener('keydown', e => {
+  if (sheet.open || view.name === 'settings' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  const box = $('box'), at = document.activeElement;
+  if (e.key === 'Escape' && box.value) { box.value = ''; typed(); box.focus(); }
+  else if (finding && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    const all = [box, ...$('main').querySelectorAll('.go')], n = all.length;
+    e.preventDefault(); all[(Math.max(0, all.indexOf(at)) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); box.focus(); }
+});
 addEventListener('hashchange', route);
 if (window.visualViewport) {
   const vv = visualViewport, fit = () => {
@@ -632,7 +616,7 @@ if (tab) tab.onmessage = async () => { await load(); render(); };
   const p = new URLSearchParams(location.search), shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean);
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   route();
-  if (shared.length) { $('box').value = [...new Set(shared)].join(' ').replace(/\s*\n\s*/g, ' '); drawChips(); }
+  if (shared.length) { $('box').value = [...new Set(shared)].join(' ').replace(/\s*\n\s*/g, ' '); typed(); }
   if (view.name === 'home' && !lists().some(l => l.run)) $('box').focus();
   sync();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
