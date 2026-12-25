@@ -10,9 +10,11 @@ Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file 
 
 The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
 
+Pasted links show as readable names. Each one gets a name from its address straight away, then the page's own title if your server can read it. Tap the name to open the link, or the rest of the row to check it off.
+
 ## Setup
 
-You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS.
+You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl` and `mbstring`, which most hosts have.
 
 1. Copy `config.sample.php` to `config.php` and set your own code, 12 or more characters.
 2. Upload everything except `.git`, `tests` and the `.md` files. Include the hidden file `data/.htaccess`.

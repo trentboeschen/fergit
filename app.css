@@ -40,6 +40,9 @@ h2 button, h2 .note { margin-left: auto; }
 .row .go > span { min-width: 0; }
 .row .go small { display: block; color: var(--soft); font-size: 14px; }
 .row > .icon { margin-right: 4px; }
+.row div.go { cursor: pointer; }
+.row .label a { color: inherit; text-underline-offset: 3px; padding: 8px 0; }
+.site { color: var(--soft); font-size: 14px; }
 .row .go:active { background: var(--line); }
 .row .pad { padding-right: 16px; }
 .count { margin-left: auto; padding-right: 12px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }

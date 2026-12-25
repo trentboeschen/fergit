@@ -15,6 +15,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
 - The one box saves and finds: `matches()` shows results while typing, and Enter always saves.
+- Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - `resolve()` decides where typed text goes. Seed records have fixed ids and `updated: 1` so synced copies always win.
 - The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
 
