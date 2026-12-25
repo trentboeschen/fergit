@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --sans: ui-rounded, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --bg: #F3F6F5; --card: #FFFFFF; --ink: #14211E; --soft: #586A65; --line: #DCE4E1;
   --dock: #12312B; --dock-ink: #F1F7F5; --dock-soft: #A9C2BB; --dock-line: #2F5148;
   --sun: #F2B632; --sun-ink: #2A1F00;
@@ -15,13 +16,13 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); overscroll-behavior: none; }
-body, button, input, select { font: 400 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body, button, input, select { font: 400 17px/1.35 var(--sans); }
 button { color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
 
 #app { position: fixed; inset: 0 0 auto; height: 100dvh; display: flex; flex-direction: column; max-width: 680px; margin: 0 auto; }
 #top { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: calc(8px + env(safe-area-inset-top)) 12px 4px 20px; }
-#top h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+#top h1 { flex: 1; min-width: 0; margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
 #top.sub { padding-left: 6px; }
 .icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--soft); flex: none; }
 .icon svg, #add svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -40,7 +41,7 @@ h2 button, h2 .note { margin-left: auto; }
 .row .go small { display: block; color: var(--soft); font-size: 14px; }
 .row > .icon { margin-right: 4px; }
 .row .pad { padding-right: 16px; }
-.count { margin-left: auto; padding-right: 12px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.count { margin-left: auto; margin-right: 12px; min-width: 30px; padding: 3px 9px; border-radius: 15px; background: var(--bg); color: var(--soft); font-size: 15px; font-weight: 650; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The box shape says what checking does: square resets, round is put away, dashed comes back. */
 .tick { flex: none; width: 26px; height: 26px; border: 2px solid var(--c); display: grid; place-items: center; }
@@ -51,17 +52,19 @@ h2 button, h2 .note { margin-left: auto; }
 .on .label { color: var(--soft); text-decoration: line-through; }
 .asleep .label { color: var(--soft); }
 .kit { --c: var(--kit); } .stash { --c: var(--stash); } .restock { --c: var(--restock); } .inbox { --c: var(--inbox); }
-.mark { flex: none; width: 12px; height: 12px; background: var(--c); border-radius: 50%; }
-.mark.kit { border-radius: 3px; } .mark.restock { background: none; border: 3px solid var(--c); }
+.count:empty { display: none; }
+.mark { flex: none; width: 14px; height: 14px; background: var(--c); border-radius: 50%; }
+.mark.kit { border-radius: 4px; } .mark.restock { background: none; border: 3px solid var(--c); }
 .tag { font-size: 14px; color: var(--soft); }
 
 .btn { min-height: 44px; padding: 8px 18px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-weight: 600; }
 .btn.main { background: var(--dock); color: var(--dock-ink); border-color: var(--dock); }
 .btn.small { min-height: 40px; padding: 4px 14px; margin-right: 10px; font-size: 16px; }
+.btn.start { background: var(--kit); border-color: var(--kit); color: var(--card); }
 .btn.bad { color: var(--bad); }
 .btn.wide { width: 100%; margin-top: 12px; }
-.bar { height: 6px; border-radius: 3px; background: var(--line); margin: 0 4px 10px; overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--c); border-radius: 3px; }
+.bar { height: 10px; border-radius: 5px; background: var(--line); margin: 0 4px 10px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--c); border-radius: 5px; }
 .hint { color: var(--soft); margin: 8px 4px; font-size: 16px; }
 .hint.err { color: var(--bad); }
 summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650; color: var(--soft); }
@@ -96,8 +99,27 @@ label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 60
 .types button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .types small { display: block; color: var(--soft); font-size: 14px; }
 .acts { display: flex; gap: 8px; flex-wrap: wrap; } .acts .end { margin-left: auto; }
-.code { font: 700 30px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; text-align: center; margin: 12px 0; }
+.code { font: 700 32px/1.2 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .08em; text-align: center; margin: 12px 0; }
 .qr { display: block; width: 210px; height: 210px; margin: 0 auto; background: #fff; border-radius: 12px; }
 h2 .plain, h2 button { font-weight: 650; color: var(--ink); min-height: 32px; }
 h2 .plain { margin-left: 0; font-size: 20px; }
 .row > .icon svg, #top .icon:last-child svg { stroke-width: 2.6; }
+
+/* Motion. Presses answer at once; everything else is short and never blocks a tap. */
+.btn, .chip, .icon, #add, .pick button, .types button, .row .tick { transition: transform .18s cubic-bezier(.2, 1.5, .4, 1); }
+.btn:active, .chip:active, .pick button:active { transform: scale(.94); transition-duration: .04s; }
+.icon:active, #add:active, .row .go:active .tick { transform: scale(.84); transition-duration: .04s; }
+.types button:active { transform: scale(.98); transition-duration: .04s; }
+.row .go:active { background: var(--bg); }
+#add { overflow: hidden; }
+#toast { animation: rise .22s cubic-bezier(.2, 1.4, .4, 1); }
+dialog[open] { animation: rise .2s cubic-bezier(.2, 1.2, .4, 1); }
+@keyframes rise { from { transform: translateY(24px); opacity: 0; } }
+.fx { position: fixed; z-index: 5; width: 0; height: 0; pointer-events: none; }
+.fx > * { position: absolute; }
+.fx .tick { left: -13px; top: -13px; background: var(--c); opacity: 0; }
+.fx .tick svg { opacity: 1; }
+.fx i { left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.fx .c0 { background: var(--sun); } .fx .c1 { background: var(--kit); } .fx .c2 { background: var(--stash); } .fx .c3 { background: var(--restock); } .fx .c4 { background: var(--sun); }
+.fx [class^=c] { width: 10px; border-radius: 3px; }
+@media (prefers-reduced-motion: reduce) { *, ::backdrop { animation: none !important; transition: none !important; } }

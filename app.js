@@ -25,7 +25,8 @@ const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, 
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 /* ---------- storage: everything in memory, mirrored to IndexedDB ---------- */
-const recs = new Map();
+let index = null;       // lists and items grouped for drawing, rebuilt after any change
+const recs = new (class extends Map { set(k, v) { index = null; return super.set(k, v); } })();
 const meta = { token: '', since: 0, db: '', recent: [] };
 let idb = null;
 const tab = 'BroadcastChannel' in window ? new BroadcastChannel('fergit') : null;
@@ -37,10 +38,9 @@ const openDb = () => new Promise((ok, no) => {
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
 });
 const readAll = store => new Promise((ok, no) => {
-  const s = idb.transaction(store).objectStore(store);
-  const out = [];
-  s.openCursor().onsuccess = e => { const c = e.target.result; if (!c) return ok(out); out.push([c.key, c.value]); c.continue(); };
-  s.transaction.onerror = () => no(s.transaction.error);
+  const t = idb.transaction(store), s = t.objectStore(store), keys = s.getAllKeys(), vals = s.getAll();
+  t.oncomplete = () => ok(keys.result.map((k, i) => [k, vals.result[i]]));
+  t.onerror = t.onabort = () => no(t.error);
 });
 function save(list) {
   if (!idb) return Promise.resolve();
@@ -78,10 +78,22 @@ const TYPES = {
   stash: ['Ideas', 'Saved for a person, event or someday.'],
   restock: ['Restock', 'Things you buy again. Checked items wait to come back.'],
 };
-const alive = kind => [...recs.values()].filter(r => r.kind === kind && !r.deleted);
-const lists = () => alive('list').sort((a, b) => a.created - b.created);
+function grouped() {
+  if (index) return index;
+  const all = [...recs.values()].filter(r => !r.deleted), items = new Map();
+  for (const i of all) {
+    if (i.kind !== 'item') continue;
+    const id = getList(i.list) ? i.list : null;
+    items.has(id) ? items.get(id).push(i) : items.set(id, [i]);
+  }
+  for (const group of items.values()) group.sort((a, b) => a.order - b.order);
+  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items };
+}
+const lists = () => [...grouped().lists];
 const getList = id => { const l = id && recs.get(id); return l && !l.deleted ? l : null; };
-const itemsOf = id => alive('item').filter(i => (getList(i.list) ? i.list : null) === id).sort((a, b) => a.order - b.order);
+const itemsOf = id => [...(grouped().items.get(id) || [])];
+const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
+const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
 const kitItems = l => itemsOf(l.id).filter(i => !i.once || i.once === (l.run || 'next'));
 const kitLeft = l => kitItems(l).filter(i => i.done !== l.run);
 const openItems = l => l.type === 'kit' ? (l.run ? kitLeft(l) : kitItems(l)) : itemsOf(l.id).filter(i => !i.done);
@@ -139,7 +151,8 @@ function resolve(text) {
   }
   const here = getList(view.id) || getList(target);
   if (here) return { list: here, body: text };
-  const known = split(text).map(t => lists().filter(l => l.type === 'restock' && itemsOf(l.id).some(i => norm(i.text) === norm(t))));
+  const shops = lists().filter(l => l.type === 'restock');
+  const known = split(text).map(norm).map(t => shops.filter(l => itemsOf(l.id).some(i => itemKey(i) === t)));
   if (known.length && known.every(k => k.length === 1 && k[0] === known[0][0])) return { list: known[0][0], body: text };
   return { list: null, body: text, prefix: m && m[1].trim(), rest: m && m[2] };
 }
@@ -189,12 +202,18 @@ function capture(text, force) {
 function done() { $('box').value = ''; drawChips(); }
 
 /* ---------- checking things off ---------- */
-function toggle(i) {
-  const l = getList(i.list);
-  if (l && l.type === 'kit') { commit([{ ...i, done: i.done === l.run ? 0 : l.run }]); return; }
+function toggle(i, box) {
+  const l = getList(i.list), kit = l && l.type === 'kit', at = box.getBoundingClientRect();
+  if (kit) {
+    const on = i.done !== l.run, last = on && kitLeft(l).length === 1;
+    commit([{ ...i, done: on ? l.run : 0 }]);
+    if (on) cheer(at, 'kit', last);
+    return;
+  }
   const next = { ...i, done: i.done ? 0 : Date.now() };
   if (!i.done && l && l.type === 'restock') next.bought = [...(i.bought || []), Date.now()].slice(-20);
   const undo = commit([next]);
+  if (next.done) cheer(at, l ? l.type : 'inbox');
   if (next.done) toast(i.text + (l && l.type === 'restock' ? ' put away until next time' : ' done'), [['Undo', undo]]);
 }
 function startKit(l) {
@@ -208,6 +227,62 @@ function finishKit(l) {
   location.hash = '#/';
 }
 
+/* ---------- motion: always runs after the change is saved and drawn, so it never holds anything up ---------- */
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const SPRING = 'cubic-bezier(.2, 1.5, .4, 1)', GLIDE = 'cubic-bezier(.2, .8, .2, 1)';
+const move = (n, frames, duration, easing = GLIDE) => still.matches ? null : n.animate(frames, { duration, easing });
+
+function cheer(at, type, big) {
+  if (navigator.vibrate) navigator.vibrate(big ? [12, 40, 24] : 8);
+  if (still.matches) return;
+  const fx = el('div', { class: 'fx ' + type, 'aria-hidden': 'true' }), pop = el('span', { class: 'tick' }, svg(I.tick));
+  fx.style.left = at.left + at.width / 2 + 'px'; fx.style.top = at.top + at.height / 2 + 'px';
+  fx.append(pop); document.body.append(fx);
+  move(pop, [{ transform: 'scale(.6)', opacity: 1 }, { transform: 'scale(1.35)', opacity: 1, offset: .45 }, { transform: 'scale(1)', opacity: 0 }], 340);
+  const n = big ? 36 : 8;
+  for (let k = 0; k < n; k++) {
+    const dot = el('i', { class: big ? 'c' + k % 5 : '' }), turn = 2 * Math.PI * (k + Math.random() * .6) / n, far = big ? 70 + Math.random() * 130 : 24 + Math.random() * 12;
+    const x = Math.cos(turn) * far, y = Math.sin(turn) * far;
+    fx.append(dot);
+    move(dot, [{ transform: 'scale(1)', opacity: 1, easing: GLIDE }, { transform: `translate(${x}px, ${y}px) rotate(${x * 3}deg)`, opacity: 1, offset: .5, easing: 'ease-in' },
+      { transform: `translate(${x * 1.1}px, ${y + (big ? 90 : 4)}px) rotate(${x * 5}deg) scale(.3)`, opacity: 0 }], big ? 1000 : 380, 'linear');
+  }
+  setTimeout(() => fx.remove(), big ? 980 : 360);
+}
+
+/* Remembers where things were, then after a redraw slides them from there. */
+function snapshot() {
+  const main = $('main'), rows = main.querySelectorAll('[data-r]');
+  if (still.matches || rows.length > 300) return null;
+  const was = { top: new Map(), row: new Map(), count: new Map(), bar: new Map() };
+  for (const n of main.children) if (n.dataset.s) was.top.set(n.dataset.s, n.getBoundingClientRect().top);
+  for (const n of rows) {
+    const s = n.closest('[data-s]'), c = n.querySelector('.count');
+    was.row.set(n.dataset.r, { s: s.dataset.s, y: n.getBoundingClientRect().top - s.getBoundingClientRect().top });
+    if (c) was.count.set(n.dataset.r, c.textContent);
+  }
+  for (const n of main.querySelectorAll('[data-b]')) was.bar.set(n.dataset.b, n.firstChild.style.width);
+  return was;
+}
+function settle(was) {
+  const main = $('main'), jobs = [], y = n => n.getBoundingClientRect().top;
+  const appear = n => jobs.push([n, [{ transform: 'translateY(16px) scale(.96)', opacity: 0 }, { transform: 'none', opacity: 1 }], 240, SPRING]);
+  const slide = (n, d) => Math.abs(d) > 1 && jobs.push([n, [{ transform: `translateY(${d}px)` }, { transform: 'none' }], 220]);
+  /* Measure everything first and animate after, so the browser lays the page out once. */
+  for (const n of main.children) if (n.dataset.s) was.top.has(n.dataset.s) ? slide(n, was.top.get(n.dataset.s) - y(n)) : appear(n);
+  for (const n of main.querySelectorAll('[data-r]')) {
+    const s = n.closest('[data-s]'), old = was.row.get(n.dataset.r), c = n.querySelector('.count');
+    if (!was.top.has(s.dataset.s)) continue;
+    if (!old || old.s !== s.dataset.s) appear(n); else slide(n, old.y - (y(n) - y(s)));
+    if (c && c.textContent && was.count.has(n.dataset.r) && was.count.get(n.dataset.r) !== c.textContent) jobs.push([c, [{ transform: 'scale(1.5)' }, { transform: 'none' }], 320, SPRING]);
+  }
+  for (const n of main.querySelectorAll('[data-b]')) {
+    const from = was.bar.get(n.dataset.b), to = n.firstChild.style.width;
+    if (from && from !== to) jobs.push([n.firstChild, [{ width: from }, { width: to }], 320]);
+  }
+  for (const j of jobs) move(...j);
+}
+
 /* ---------- drawing ---------- */
 let view = { name: 'home', id: null };
 const btnIcon = (d, label, fn, k) => el('button', { type: 'button', class: 'icon', 'aria-label': label, onclick: fn, 'data-k': k }, svg(d));
@@ -218,20 +293,20 @@ function itemRow(i, l, opts = {}) {
   const idle = type === 'kit' && !l.run;
   const asleep = type === 'restock' && i.done;
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
-  return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}` },
+  return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}`, 'data-r': i.id },
     idle ? el('button', { type: 'button', class: 'go', onclick: () => editItem(i), 'data-k': 't' + i.id }, el('span', { class: 'label' }, i.text, tag && el('small', {}, tag)))
-      : el('button', { type: 'button', class: 'go', role: 'checkbox', 'aria-checked': String(on), onclick: () => toggle(recs.get(i.id)), 'data-k': 't' + i.id },
+      : el('button', { type: 'button', class: 'go', role: 'checkbox', 'aria-checked': String(on), onclick: e => toggle(recs.get(i.id), e.currentTarget.firstChild), 'data-k': 't' + i.id },
         el('span', { class: 'tick' }, svg(I.tick)), el('span', { class: 'label' }, i.text, tag && el('small', {}, tag))),
     btnIcon(I.more, 'Edit ' + i.text, () => editItem(i), 'e' + i.id));
 }
-const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
-const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
+const block = (title, rows, side) => el('section', { 'data-s': title || 'main' }, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
+const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit', 'data-b': l.id }, b); };
 
 function drawHome() {
   const out = [], all = lists();
   for (const l of all.filter(l => l.type === 'kit' && l.run)) {
     const left = kitLeft(l);
-    out.push(el('section', {},
+    out.push(el('section', { 'data-s': l.id },
       el('h2', {}, el('button', { type: 'button', class: 'plain', onclick: () => location.hash = '#/l/' + l.id }, l.name), el('span', { class: 'note' }, left.length ? left.length + ' left' : 'All set')),
       progress(l),
       left.length ? el('div', { class: 'rows' }, left.map(i => itemRow(i, l)))
@@ -243,10 +318,10 @@ function drawHome() {
   if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row' },
     el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
       el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
-  out.push(block('Lists', all.filter(l => !(l.type === 'kit' && l.run)).map(l => el('div', { class: 'row' },
+  out.push(block('Lists', all.filter(l => !(l.type === 'kit' && l.run)).map(l => el('div', { class: 'row', 'data-r': l.id },
     el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
       el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
-    l.type === 'kit' && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'))),
+    l.type === 'kit' && el('button', { type: 'button', class: 'btn small start', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'))),
   el('button', { type: 'button', onclick: () => editList(null) }, 'New list')));
   return out;
 }
@@ -305,10 +380,10 @@ function drawChips() {
     return box.replaceChildren(chip('Every time', mode === 'always', set('always')), chip(l.run ? 'Just this time' : 'Next time only', mode === 'once', set('once')));
   }
   const r = text.trim() ? resolve(text) : { list: getList(target) };
-  const last = split(r.body || '').pop() || '';
-  const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => norm(i.text).startsWith(norm(last))) ? 1e5 : 0)
+  const last = norm(split(r.body || '').pop() || '');
+  const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => itemKey(i).startsWith(last)) ? 1e5 : 0)
     + (x.type === 'kit' && x.run ? 1e4 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
-  const chips = lists().sort((a, b) => score(b) - score(a)).slice(0, 12).map(x => chip(x.name, r.list === x, () => {
+  const chips = lists().map(x => [score(x), x]).sort((a, b) => b[0] - a[0]).slice(0, 12).map(([, x]) => chip(x.name, r.list === x, () => {
     if ($('box').value.trim()) capture($('box').value, x);
     else { target = target === x.id ? null : x.id; drawChips(); $('box').focus(); }
   }));
@@ -316,14 +391,19 @@ function drawChips() {
   box.replaceChildren(...chips); box.scrollLeft = 0;
 }
 
+let drawn = '';
 function render() {
   if (view.id && !getList(view.id)) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
   const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
+  const here = view.name + (view.id || ''), was = drawn === here && view.name !== 'settings' ? snapshot() : null;
   drawTop();
   if (view.name !== 'settings') main.replaceChildren(...(view.id ? drawList(getList(view.id)) : drawHome()));
   $('dock').hidden = view.name === 'settings';
   drawChips(); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
+  if (was) settle(was);
+  else if (drawn && drawn !== here) move(main, [{ transform: `translateX(${view.name === 'home' ? -18 : 18}px)`, opacity: .3 }, { transform: 'none', opacity: 1 }], 160);
+  drawn = here;
 }
 function route() {
   const h = location.hash.slice(2).split('/');
@@ -486,8 +566,11 @@ function drawSettings(code = '') {
   out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
 }
+/* Only this sheet needs the QR library, so it isn't loaded at startup. */
+const loadQr = () => window.qrcode ? Promise.resolve() : new Promise((ok, no) => document.head.append(el('script', { src: 'qrcode.js', onload: ok, onerror: no })));
 async function pairSheet() {
   try {
+    await loadQr();
     const { code } = await api('code');
     const link = location.href.split(/[?#]/)[0] + '#/pair/' + code;
     const q = qrcode(0, 'M'); q.addData(link); q.make();
@@ -519,7 +602,12 @@ async function restore(e) {
 }
 
 /* ---------- start ---------- */
-$('dock').addEventListener('submit', e => { e.preventDefault(); capture($('box').value); $('box').focus(); });
+$('dock').addEventListener('submit', e => { e.preventDefault();
+  if ($('box').value.trim()) move($('add').firstElementChild, [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-34px)', opacity: 0, offset: .45 }, { transform: 'translateY(26px)', opacity: 0, offset: .46 }, { transform: 'none', opacity: 1 }], 320);
+  capture($('box').value); $('box').focus();
+});
+/* iOS only shows pressed styles when something listens for touches. */
+document.addEventListener('touchstart', () => {}, { passive: true });
 $('box').addEventListener('input', drawChips);
 $('box').addEventListener('paste', e => {
   const t = e.clipboardData.getData('text'); if (!/\n/.test(t.trim())) return;

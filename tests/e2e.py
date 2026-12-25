@@ -80,6 +80,15 @@ with sync_playwright() as p:
     for i in range(11): last=raw('pair',{'code':'nope'})[0]
     ck('lockout',last==429)
     for v in (320,390,1100): A.set_viewport_size({'width':v,'height':700}); ck(f'no overflow {v}',A.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+    # look and feel
+    A.goto(U+'#/settings'); A.click('text=Pair another device'); A.wait_for_selector('.code')
+    fonts=A.evaluate("[...new Set([...document.querySelectorAll('body, body *')].map(n=>getComputedStyle(n).fontFamily))]")
+    ck('only sans fonts '+str(fonts),all(f.endswith('sans-serif') and 'mono' not in f for f in fonts)); A.click('text="Close"'); A.click('[aria-label=Back]')
+    A.click('[aria-label="Start Heading out"]'); A.wait_for_timeout(60)
+    while A.locator('.row.kit [aria-checked=false]').count(): A.click('.row.kit [aria-checked=false] >> nth=0')
+    ck('last one celebrates',A.locator('.fx .c0').count()>0); A.wait_for_timeout(1100); ck('celebration clears',A.locator('.fx').count()==0); A.click('text="Finish"')
+    cc,C=dev(reduced_motion='reduce'); C.click('[aria-label="Start Heading out"]'); C.wait_for_selector('.row.kit'); C.click('text=Phone')
+    ck('reduced motion is still',C.locator('.fx').count()==0 and C.evaluate('document.getAnimations().length')==0)
     errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))

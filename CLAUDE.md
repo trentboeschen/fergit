@@ -6,6 +6,8 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Runs on shared PHP hosting: no Node, no build step, no long-lived connections. Sync is on change, on focus, and by polling.
 - Plain HTML, CSS and JS, all paths relative so it works in a subfolder. The CSP allows no inline scripts or styles.
 - Never commit `config.php` or anything in `data/` beyond its two guard files.
+- The interface is fast and fun, and uses only sans fonts: take `--sans` in `app.css`, never serif or monospace.
+- Motion runs after a change is saved and drawn, never before. It respects reduced motion.
 
 ## How it works
 - `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
