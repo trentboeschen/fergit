@@ -555,8 +555,10 @@ async function sync() {
   busy = false;
   if (again) { again = false; soon(); }
 }
-/* The server reads page titles, because a browser isn't allowed to. Each address is tried once: '' means it has none. */
+/* The server reads page titles, because a browser isn't allowed to. Each address gets one answer: '' means it has none.
+   A site that was busy or out of reach gets three tries, a minute apart. */
 let naming = false;
+const tries = new Map();
 async function nameLinks() {
   if (naming) return;
   naming = true;
@@ -564,7 +566,10 @@ async function nameLinks() {
     for (const { id } of [...recs.values()].filter(r => r.kind === 'item' && !r.deleted && urlsIn(r.text).length)) {
       for (const url of urlsIn(recs.get(id).text)) {
         if ((recs.get(id).names || {})[url] != null) continue;
-        const { title } = await api('title', { url: href(url) }), now = recs.get(id);
+        const [n, last] = tries.get(url) || [0, 0];
+        if (Date.now() - last < 60000) continue;
+        const { title, later } = await api('title', { url: href(url) }), now = recs.get(id);
+        if (later && n < 2) { tries.set(url, [n + 1, Date.now()]); continue; }
         if (!now.deleted && urlsIn(now.text).includes(url)) write([{ ...now, names: { ...now.names, [url]: title } }]);
       }
     }

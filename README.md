@@ -14,7 +14,7 @@ Pasted links show as readable names. Each one gets a name from its address strai
 
 ## Setup
 
-You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl`, which most hosts have.
+You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl` and `mbstring`, which most hosts have.
 
 1. Copy `config.sample.php` to `config.php` and set your own code, 12 or more characters.
 2. Upload everything except `.git`, `tests` and the `.md` files. Include the hidden file `data/.htaccess`.

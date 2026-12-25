@@ -91,7 +91,9 @@ function publicIp(array $u): ?string {
     return $ip && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ? $ip : null;
 }
 // Fetches a page, following redirects by hand so that every hop is checked. Returns [body, content type] or null.
-function page(string $url): ?array {
+// $later is set when the site was only busy or out of reach, so another try could work.
+function page(string $url, ?bool &$later = null): ?array {
+    $later = false;
     $end = microtime(true) + 8;
     for ($hop = 0; $hop < 6; $hop++) {
         $u = parse_url($url);
@@ -109,6 +111,8 @@ function page(string $url): ?array {
             CURLOPT_HTTPHEADER => ['Accept: text/html,application/xhtml+xml,application/json;q=0.9', 'Accept-Language: en,*;q=0.5'],
             // Titles are in the head, so stop there, or after 1 MB.
             CURLOPT_WRITEFUNCTION => function ($c, $part) use (&$body) {
+                // Cutting off a redirect would lose where it leads.
+                if (intdiv(curl_getinfo($c, CURLINFO_RESPONSE_CODE), 100) === 3) return strlen($part);
                 $body .= $part;
                 return strlen($body) > 1048576 || stripos($body, '</head>') !== false ? 0 : strlen($part);
             },
@@ -119,26 +123,30 @@ function page(string $url): ?array {
         $type = (string)curl_getinfo($c, CURLINFO_CONTENT_TYPE);
         curl_close($c);
         if ($status >= 300 && $status < 400 && $next) { $url = $next; continue; }
+        $later = in_array($status, [0, 408, 429], true) || $status >= 500;
         return $status === 200 ? [$body, $type] : null;
     }
     return null;
 }
 // The page's own name, or '' when it has none worth showing.
-function title(string $url): string {
-    if (!function_exists('curl_init')) return '';
+function title(string $url, ?bool &$later = null): string {
+    $later = false;
+    if (!function_exists('curl_init') || !function_exists('mb_substr')) return '';
     $u = parse_url($url);
     $host = preg_replace('/^(www|m)\./', '', strtolower($u['host'] ?? ''));
     if (in_array($host, ['youtube.com', 'youtu.be'], true)) {
-        $r = page('https://www.youtube.com/oembed?format=json&url=' . rawurlencode($url));
+        $r = page('https://www.youtube.com/oembed?format=json&url=' . rawurlencode($url), $later);
         $t = $r ? (json_decode($r[0], true)['title'] ?? '') : '';
     } else {
-        $r = page($url);
+        $r = page($url, $later);
         if (!$r || !preg_match('~html~i', $r[1])) return '';
         [$html, $type] = $r;
-        $t = '';
+        $t = $site = '';
         if (preg_match_all('/<meta\s(?:[^>"\']|"[^"]*"|\'[^\']*\')*>/i', $html, $tags)) {
             foreach ($tags[0] as $tag) {
-                if (preg_match('/(?:property|name)\s*=\s*["\']?og:title\b/i', $tag) && preg_match('/\scontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $m)) { $t = $m[1] !== '' ? $m[1] : ($m[2] ?? ''); break; }
+                if (!preg_match('/(?:property|name)\s*=\s*["\']?og:(title|site_name)\b/i', $tag, $k) || !preg_match('/\scontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $m)) continue;
+                $value = $m[1] !== '' ? $m[1] : ($m[2] ?? '');
+                if (strtolower($k[1]) === 'title') $t = $t ?: $value; else $site = $value;
             }
         }
         if (trim($t) === '' && preg_match('~<title\b[^>]*>(.*?)</title>~is', $html, $m)) $t = $m[1];
@@ -148,12 +156,20 @@ function title(string $url): string {
     }
     $t = html_entity_decode((string)$t, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     $t = trim((string)preg_replace('/[\s\p{Cc}\p{Cf}]+/u', ' ', $t));   // '' if it isn't valid UTF-8
+    if ($t === '') return '';
     // Bot checks, sign-in walls and error pages say nothing about the link.
     if (preg_match('/^(just a moment|client challenge|attention required|access (to this page has been )?denied|robot check|are you a (robot|human)|verify(ing)? (you|that you)|security check|captcha|(sign|log) ?in\b|error\b|40[34]\b|(page )?not found|forbidden|untitled)/i', $t)) return '';
-    // Nor does the site's own name, unless the link is to its front page.
-    $bare = function ($s) { return preg_replace('/[^a-z0-9]/', '', strtolower($s)); };
-    if (trim($u['path'] ?? '', '/') !== '' && in_array($bare($t), [$bare($host), $bare(explode('.', $host)[0])], true)) return '';
-    return preg_match('/^.{0,200}/u', $t, $m) ? trim($m[0]) : '';
+    // The site is shown beside the title, so its name comes off: "Amazon.com: Kettle", "PHP - Wikipedia".
+    $bare = function ($s) { return preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($s)); };
+    $names = array_filter(array_map($bare, array_merge([$host, html_entity_decode($site ?? '', ENT_QUOTES | ENT_HTML5, 'UTF-8')], array_slice(explode('.', $host), 0, -1))), function ($n) { return strlen($n) > 2; });
+    $front = trim($u['path'] ?? '', '/') === '' && empty($u['query']);
+    if (!$front) {
+        $bits = preg_split('/(\s+[-–—|·•:]\s+|:\s+)/u', $t, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if (in_array($bare($bits[0]), $names, true)) $bits = array_slice($bits, 2);
+        for ($i = 2; $i < count($bits); $i += 2) if (in_array($bare($bits[$i]), $names, true)) { $bits = array_slice($bits, 0, $i - 1); break; }
+        $t = trim(implode('', $bits));
+    }
+    return mb_strlen($t) > 100 ? preg_replace('/[\s,;:]+\S*$/u', '', mb_substr($t, 0, 100)) . '…' : $t;
 }
 
 if (!is_file(__DIR__ . '/../config.php')) fail(503, 'Copy config.sample.php to config.php and set your own code in it.');
@@ -211,7 +227,8 @@ case 'revoke':
 case 'title':
     device();
     $url = is_string($in['url'] ?? null) ? $in['url'] : '';
-    out(['title' => strlen($url) <= 4000 ? title($url) : '']);
+    $title = strlen($url) <= 4000 ? title($url, $later) : '';
+    out(['title' => $title, 'later' => !empty($later)]);
 
 case 'sync':
     device();

@@ -9,11 +9,11 @@ srv=subprocess.Popen(['php','-S','127.0.0.1:8099'],cwd=S,stdout=subprocess.DEVNU
 atexit.register(lambda:(srv.kill(),shutil.rmtree(T)))
 time.sleep(1)
 U='http://127.0.0.1:8099/'
-PAGES={'/og':(200,'<head><title>Plain | Site</title><meta content="Tom &amp; Ann\u2019s caf\u00e9, reviewed" property="og:title"></head>'),'/wall-of-text':(200,'<title>Just a moment...</title>'),'/gone-for-good':(404,'<title>Nope</title>'),'/title':(200,'<title>\n Only  a title </title>')}
+PAGES={'/og':(200,'<head><title>Plain | Site</title><meta content="Tom &amp; Ann\u2019s caf\u00e9, reviewed" property="og:title"></head>'),'/wall-of-text':(200,'<title>Just a moment...</title>'),'/gone-for-good':(404,'<title>Nope</title>'),'/busy-right-now':(503,''),'/kettle':(200,'<meta property="og:site_name" content="Pots &amp; Pans"><title>Pots &amp; Pans: Kettle - steel | Pots &amp; Pans | Shop</title>'),'/title':(200,'<title>\n Only  a title </title>')}
 class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path=self.path.split('?')[0]
-        if path=='/hop': self.send_response(302); self.send_header('Location','/og'); self.end_headers(); return
+        if path=='/hop': self.send_response(302); self.send_header('Location','/og'); self.end_headers(); self.wfile.write(b'<head><title>Moved</title></head><body>'+b'x'*50000); return
         code,body=PAGES.get(path,(404,'')); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.end_headers(); self.wfile.write(body.encode())
     def log_message(self,*a): pass
 web=http.server.ThreadingHTTPServer(('127.0.0.1',8098),Web); threading.Thread(target=web.serve_forever,daemon=True).start()
@@ -107,6 +107,8 @@ with sync_playwright() as p:
     for path in('/wall-of-text','/gone-for-good'): add(A,W+path)
     add(A,W+'/title'); A.wait_for_selector('a:has-text("Only a title")',timeout=9000)
     ck('bot checks and errors ignored','Wall of text' in main(A) and 'Gone for good' in main(A) and 'Just a moment' not in main(A) and 'Nope' not in main(A))
+    ck('site name comes off',raw('title',{'url':W+'/kettle'},A.evaluate('meta.token'))[1]=={'title':'Kettle - steel','later':False})
+    ck('busy site tried again later',raw('title',{'url':W+'/busy-right-now'},A.evaluate('meta.token'))[1]=={'title':'','later':True})
     A.wait_for_timeout(900); A.screenshot(path=os.environ.get('SHOT',T+'/links.png'))
     A.click('[role=checkbox][aria-label="Only a title"]'); A.wait_for_timeout(60); ck('row checks off','Only a title' not in main(A))
     A.goto(U+'?title=A%20page,%20with%20commas&text=https://example.com/p/1'); A.wait_for_selector('.rows'); ck('shared link',A.input_value('#box')=='https://example.com/p/1'); A.press('#box','Enter'); A.wait_for_timeout(60); ck('shared title kept','A page, with commas' in main(A))
