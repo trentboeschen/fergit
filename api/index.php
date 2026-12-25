@@ -69,6 +69,21 @@ function device(): array {
     return $d;
 }
 
+// Photos are files, because 14 daily copies of them inside the database would fill the host.
+// The ids are random, so a photo can't be guessed even if .htaccess is ignored.
+function photoPath($id): string {
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) fail(400, 'Bad request.');
+    return DATA . "/photo-$id.jpg";
+}
+// A deleted photo is kept for 30 days, like the copies of the database that may still need it.
+function sweepPhotos(): void {
+    foreach (glob(DATA . '/photo-*.jpg') as $f) {
+        $r = q('SELECT data, updated FROM records WHERE id = ?', [substr(basename($f, '.jpg'), 6)])->fetch();
+        if ($r && $r['updated'] < (time() - 30 * 86400) * 1000 && !empty(json_decode($r['data'], true)['deleted'])) unlink($f);
+    }
+    foreach (glob(DATA . '/photo-*.part') as $f) if (filemtime($f) < time() - 86400) unlink($f);
+}
+
 function backup(): void {
     $day = gmdate('Ymd');
     if (meta('backup') === $day) return;
@@ -78,6 +93,7 @@ function backup(): void {
         $old = glob(DATA . '/backup-*.sqlite');
         sort($old);
         foreach (array_slice($old, 0, -14) as $f) unlink($f);
+        sweepPhotos();
     } catch (Throwable $e) { error_log('Fergit backup: ' . $e->getMessage()); }
 }
 
@@ -177,6 +193,19 @@ require __DIR__ . '/../config.php';
 if (strlen(SETUP_CODE) < 12) fail(503, 'Set your own SETUP_CODE (12 or more characters) in config.php first.');
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') out(['ok' => true, 'message' => 'The sync server is running.']);
 
+// A photo arrives as plain bytes, so it is handled before anything is read as JSON.
+if (($_GET['do'] ?? '') === 'photo-save') {
+    device();
+    $path = photoPath($_GET['id'] ?? null);
+    $bytes = (string)file_get_contents('php://input');
+    if (strlen($bytes) > 8388608) fail(413, 'That photo is too big.');
+    if (substr($bytes, 0, 3) !== "\xFF\xD8\xFF") fail(400, 'The photo did not arrive. This host may limit the size of uploads.');
+    // Written beside it and then renamed, so a dropped upload never leaves half a photo.
+    $part = $path . '.' . bin2hex(random_bytes(4)) . '.part';
+    if (@file_put_contents($part, $bytes) !== strlen($bytes) || !rename($part, $path)) { @unlink($part); fail(507, 'The server could not save a photo. Its storage may be full.'); }
+    out(['ok' => true]);
+}
+
 $in = json_decode(file_get_contents('php://input'), true);
 if (!is_array($in)) fail(400, 'Bad request.');
 
@@ -224,6 +253,15 @@ case 'revoke':
     q('DELETE FROM devices WHERE id = ?', [(int)($in['id'] ?? 0)]);
     out(['ok' => true]);
 
+case 'photo':
+    device();
+    $path = photoPath($in['id'] ?? null);
+    if (!is_file($path)) fail(404, 'That photo is not on the server yet.');
+    header('Content-Type: image/jpeg');
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
+    exit;
+
 case 'title':
     device();
     $url = is_string($in['url'] ?? null) ? $in['url'] : '';
@@ -246,7 +284,7 @@ case 'sync':
             $id = $c['id'] ?? null; $kind = $c['kind'] ?? null; $data = $c['data'] ?? null;
             if (!is_string($id) || $id === '' || strlen($id) > 64 || !in_array($kind, ['list', 'item'], true) || !is_array($data)) continue;
             $json = json_encode((object)$data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            if ($json === false || strlen($json) > 20000) continue;
+            if ($json === false || strlen($json) > 60000) continue;
             $updated = (int)($c['updated'] ?? 0);
             $have = q('SELECT updated FROM records WHERE id = ?', [$id])->fetchColumn();
             if ($have !== false && (int)$have >= $updated) continue;
