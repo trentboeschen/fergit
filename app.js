@@ -24,6 +24,50 @@ const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toS
 const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
+/* ---------- links: shown as a readable name, stored as the full address ---------- */
+const URLS = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+/* Text cut into plain strings and { url } parts. Punctuation after an address belongs to the sentence. */
+function pieces(text) {
+  const out = []; let at = 0;
+  for (const m of text.matchAll(URLS)) {
+    let url = m[0].replace(/[.,;:!?'’”*]+$/, '');
+    while (url.endsWith(')') && url.split(')').length > url.split('(').length) url = url.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    if (!URL.canParse(href(url))) continue;
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push({ url }); at = m.index + url.length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+const href = url => /^www\./i.test(url) ? 'https://' + url : url;
+const urlsIn = text => pieces(text).filter(p => p.url).map(p => p.url);
+/* The best name an address can give without visiting it: [name, site]. */
+function nameOf(url) {
+  const u = new URL(href(url)), site = u.hostname.replace(/^(www|m)\./, '');
+  const plain = s => { try { return decodeURIComponent(s); } catch { return s; } };
+  const q = u.searchParams.get('q') || u.searchParams.get('search_query');
+  if (q) return [q, site];
+  const parts = u.pathname.split('/').filter(Boolean).map(plain);
+  for (const p of [...parts].reverse()) {
+    if (/^[@+]/.test(p)) continue;
+    const words = p.replace(/\.(html?|php|aspx?)$/i, '').split(/[-_+\s]+/).filter(w => w && !(/\d/.test(w) && w.length > 7));
+    if (words.filter(w => /^\p{L}{2,}/u.test(w)).length < 2) continue;
+    const name = words.join(' ');
+    return [name[0].toUpperCase() + name.slice(1), site];
+  }
+  const path = [site, ...parts].join('/');
+  return [path.length > 48 ? path.slice(0, 47) + '…' : path, ''];
+}
+const linkName = (i, url) => i.names && i.names[url] ? [i.names[url], new URL(href(url)).hostname.replace(/^(www|m)\./, '')] : nameOf(url);
+/* An item as readable words, for messages, labels and finding. */
+const say = i => pieces(i.text).map(p => p.url ? linkName(i, p.url)[0] : p).join('');
+/* An item as elements. Inside a button the links can't be links, so they are only text. */
+const pretty = (i, live) => pieces(i.text).flatMap(p => {
+  if (!p.url) return p;
+  const [name, site] = linkName(i, p.url);
+  return [live ? el('a', { href: href(p.url), target: '_blank', rel: 'noopener noreferrer' }, name) : name, site && el('span', { class: 'site' }, ' ' + site)];
+});
+
 /* ---------- storage: everything in memory, mirrored to IndexedDB ---------- */
 let index = null;       // lists and items grouped for drawing, rebuilt after any change
 const recs = new (class extends Map { set(k, v) { index = null; return super.set(k, v); } })();
@@ -94,6 +138,8 @@ const getList = id => { const l = id && recs.get(id); return l && !l.deleted ? l
 const itemsOf = id => [...(grouped().items.get(id) || [])];
 const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
 const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
+const findable = new WeakMap();
+const findKey = i => { let k = findable.get(i); if (k == null) findable.set(i, k = urlsIn(i.text).length ? norm(say(i)) + ' ' + itemKey(i) : itemKey(i)); return k; };
 const kitItems = l => itemsOf(l.id).filter(i => !i.once || i.once === (l.run || 'next'));
 const kitLeft = l => kitItems(l).filter(i => i.done !== l.run);
 const openItems = l => l.type === 'kit' ? (l.run ? kitLeft(l) : kitItems(l)) : itemsOf(l.id).filter(i => !i.done);
@@ -156,8 +202,10 @@ function resolve(text) {
   if (known.length && known.every(k => k.length === 1 && k[0] === known[0][0])) return { list: known[0][0], body: text };
   return { list: null, body: text, prefix: m && m[1].trim(), rest: m && m[2] };
 }
-const split = s => s.split(/,\s+|,(?=\D)|\n/).map(t => t.trim()).filter(Boolean);
+/* Commas inside an address don't separate things. */
+const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).join('').split(/,\s+|,(?=\D)|\n/).map(t => t.replace(/\0/g, ',').trim()).filter(Boolean);
 
+const shared = {};      // titles that came along with a shared address
 function capture(text, force) {
   if (!text.trim()) return;
   $('box').value = '';
@@ -182,6 +230,8 @@ function capture(text, force) {
       if (!always) more.once = l.run || 'next';
     }
     kept.push(norm(t));
+    const url = urlsIn(t).find(u => shared[u]);
+    if (url) more.names = { [url]: shared[url] };
     out.push(newItem(l ? l.id : null, t, more));
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
@@ -190,13 +240,13 @@ function capture(text, force) {
   const undo = commit(out);
   const items = out.filter(o => o.kind === 'item');
   const acts = [['Undo', undo]];
-  let msg = (items.length > 1 ? items.length + ' things added to ' : items[0].text + ' added to ') + where;
+  let msg = (items.length > 1 ? items.length + ' things added to ' : say(items[0]) + ' added to ') + where;
   if (l && l.type === 'kit' && !l.run && items.some(i => i.once)) msg += ' for next time';
   if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit([newItem(l ? l.id : null, r.body, items[0].once ? { once: items[0].once } : {})]); }]);
   else if (r.prefix) acts.unshift(['New list “' + r.prefix + '”', () => { undo(); const n = newList('stash', r.prefix); commit([n, newItem(n.id, r.rest)]); }]);
   else if (l && l.type === 'kit' && items[0].once) {
     const past = itemsOf(l.id).filter(i => i.once && i.once !== items[0].once && norm(i.text) === norm(items[0].text));
-    if (past.length >= 2) { msg = 'You often add ' + items[0].text; acts.unshift(['Always include it', () => commit([{ ...recs.get(items[0].id), once: 0 }])]); }
+    if (past.length >= 2) { msg = 'You often add ' + say(items[0]); acts.unshift(['Always include it', () => commit([{ ...recs.get(items[0].id), once: 0 }])]); }
   }
   toast(msg, acts);
 }
@@ -208,7 +258,7 @@ function toggle(i) {
   const next = { ...i, done: i.done ? 0 : Date.now() };
   if (!i.done && l && l.type === 'restock') next.bought = [...(i.bought || []), Date.now()].slice(-20);
   const undo = commit([next]);
-  if (next.done) toast(i.text + (l && l.type === 'restock' ? ' put away until next time' : ' done'), [['Undo', undo]]);
+  if (next.done) toast(say(i) + (l && l.type === 'restock' ? ' put away until next time' : ' done'), [['Undo', undo]]);
 }
 function startKit(l) {
   const run = Date.now();
@@ -231,7 +281,7 @@ function matches(text) {
   for (const l of [null, ...all]) {
     const name = l ? norm(l.name) : '', items = !l ? itemsOf(null).filter(i => !i.done) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
     for (const i of items) {
-      const mine = toks.filter(t => has(itemKey(i), t));
+      const mine = toks.filter(t => has(findKey(i), t));
       if (mine.length && toks.every(t => mine.includes(t) || has(name, t))) found.push(i);
     }
   }
@@ -248,7 +298,7 @@ function openMatch(r) {
 const matchRow = r => {
   const l = r.kind === 'list' ? r : getList(r.list);
   return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
-    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : r.text, r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))));
+    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))));
 };
 function typed() {
   const main = $('main'), found = matches($('box').value);
@@ -267,11 +317,16 @@ function itemRow(i, l, opts = {}) {
   const idle = type === 'kit' && !l.run;
   const asleep = type === 'restock' && i.done;
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
+  const linked = urlsIn(i.text).length > 0, k = 't' + i.id;
+  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag));
+  const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
+  const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
   return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}` },
-    idle ? el('button', { type: 'button', class: 'go', onclick: () => editItem(i), 'data-k': 't' + i.id }, el('span', { class: 'label' }, i.text, tag && el('small', {}, tag)))
-      : el('button', { type: 'button', class: 'go', role: 'checkbox', 'aria-checked': String(on), onclick: () => toggle(recs.get(i.id)), 'data-k': 't' + i.id },
-        el('span', { class: 'tick' }, svg(I.tick)), el('span', { class: 'label' }, i.text, tag && el('small', {}, tag))),
-    btnIcon(I.more, 'Edit ' + i.text, () => editItem(i), 'e' + i.id));
+    /* A link can't sit inside a button, so here the row is a plain box: the link opens, the rest checks it off. */
+    linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label)
+      : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label)
+        : el('button', { ...box, class: 'go', onclick: act }, tick(), label),
+    btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
 const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
 const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
@@ -425,7 +480,7 @@ function editItem(i) {
     el('label', { class: 'f' }, 'Item', text), el('div', { class: 'f' }, 'List', pick, often),
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, 'Save'),
       el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
-      el('button', { type: 'button', class: 'btn bad end', onclick: () => { sheet.close(); toast(i.text + ' deleted', [['Undo', commit([{ ...recs.get(i.id), deleted: true }])]]); } }, 'Delete'))));
+      el('button', { type: 'button', class: 'btn bad end', onclick: () => { sheet.close(); toast(say(i) + ' deleted', [['Undo', commit([{ ...recs.get(i.id), deleted: true }])]]); } }, 'Delete'))));
 }
 
 function editList(l) {
@@ -491,7 +546,7 @@ async function sync() {
       if (news) render();
       more = res.more || [...recs.values()].some(r => r.dirty);
     }
-    setState('ok');
+    setState('ok'); nameLinks();
   } catch (e) {
     if (e.status === 401) setState('unpaired', e.message);
     else if (e.status) setState('error', e.message);
@@ -499,6 +554,22 @@ async function sync() {
   }
   busy = false;
   if (again) { again = false; soon(); }
+}
+/* The server reads page titles, because a browser isn't allowed to. Each address is tried once: '' means it has none. */
+let naming = false;
+async function nameLinks() {
+  if (naming) return;
+  naming = true;
+  try {
+    for (const { id } of [...recs.values()].filter(r => r.kind === 'item' && !r.deleted && urlsIn(r.text).length)) {
+      for (const url of urlsIn(recs.get(id).text)) {
+        if ((recs.get(id).names || {})[url] != null) continue;
+        const { title } = await api('title', { url: href(url) }), now = recs.get(id);
+        if (!now.deleted && urlsIn(now.text).includes(url)) write([{ ...now, names: { ...now.names, [url]: title } }]);
+      }
+    }
+  } catch { /* offline or an older server: the next sync tries again */ }
+  naming = false;
 }
 let soonTimer;
 const soon = () => { touched = Date.now(); clearTimeout(soonTimer); soonTimer = setTimeout(sync, 400); };
@@ -613,10 +684,14 @@ if (tab) tab.onmessage = async () => { await load(); render(); };
   try { idb = await openDb(); await load(); }
   catch { toast('This browser is blocking storage, so nothing will be kept.'); }
   if (!recs.size) seed();
-  const p = new URLSearchParams(location.search), shared = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean);
+  const p = new URLSearchParams(location.search), title = p.get('title'), words = [p.get('text'), p.get('url')].filter(Boolean).join(' '), [link] = urlsIn(words);
+  /* Sharing from a browser sends the title too, so there is nothing to look up. */
+  const bare = link && title && !words.replaceAll(link, '').replace(title, '').trim();
+  if (bare) shared[link] = title.trim().slice(0, 200);
+  const given = bare ? link : [...new Set([title, p.get('text'), p.get('url')].filter(Boolean))].join(' ').replace(/\s*\n\s*/g, ' ');
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   route();
-  if (shared.length) { $('box').value = [...new Set(shared)].join(' ').replace(/\s*\n\s*/g, ' '); typed(); }
+  if (given) { $('box').value = given; typed(); }
   if (view.name === 'home' && !lists().some(l => l.run)) $('box').focus();
   sync();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();

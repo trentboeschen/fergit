@@ -1,14 +1,23 @@
 """End-to-end check: two simulated devices, pairing, sync, offline, undo, backups."""
 from playwright.sync_api import sync_playwright
-import atexit,glob,json,os,shutil,subprocess,sys,tempfile,time,urllib.error,urllib.request
+import atexit,glob,http.server,json,os,shutil,subprocess,sys,tempfile,threading,time,urllib.error,urllib.request
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T=tempfile.mkdtemp(); S=T+'/app'; bad=[]
 shutil.copytree(ROOT,S,ignore=shutil.ignore_patterns('.git','tests','config.php','*.sqlite','.lock'))
-open(S+'/config.php','w').write("<?php const SETUP_CODE = 'correct-horse-battery';")
+open(S+'/config.php','w').write("<?php const SETUP_CODE = 'correct-horse-battery'; const ALLOW_PRIVATE_LINKS = true;")
 srv=subprocess.Popen(['php','-S','127.0.0.1:8099'],cwd=S,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 atexit.register(lambda:(srv.kill(),shutil.rmtree(T)))
 time.sleep(1)
 U='http://127.0.0.1:8099/'
+PAGES={'/og':(200,'<head><title>Plain | Site</title><meta content="Tom &amp; Ann\u2019s caf\u00e9, reviewed" property="og:title"></head>'),'/wall-of-text':(200,'<title>Just a moment...</title>'),'/gone-for-good':(404,'<title>Nope</title>'),'/title':(200,'<title>\n Only  a title </title>')}
+class Web(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path=self.path.split('?')[0]
+        if path=='/hop': self.send_response(302); self.send_header('Location','/og'); self.end_headers(); return
+        code,body=PAGES.get(path,(404,'')); self.send_response(code); self.send_header('Content-Type','text/html; charset=utf-8'); self.end_headers(); self.wfile.write(body.encode())
+    def log_message(self,*a): pass
+web=http.server.ThreadingHTTPServer(('127.0.0.1',8098),Web); threading.Thread(target=web.serve_forever,daemon=True).start()
+W='http://127.0.0.1:8098'
 def raw(do,b,t=''):
     r=urllib.request.Request(U+'api/index.php?do='+do,json.dumps(b).encode(),{'X-Device-Token':t})
     try: return 200,json.load(urllib.request.urlopen(r))
@@ -29,7 +38,7 @@ with sync_playwright() as p:
     add(A,'gift sam: wireless headphones, the red ones'); ck('gift list','Gifts for Sam' in main(A))
     add(A,'gift sam: chess set'); add(A,'Call the dentist'); ck('inbox','Call the dentist' in main(A))
     add(A,'heading out: sunscreen'); ck('next time','next time' in A.inner_text('#toast'))
-    add(A,'Meet at 7:30, bring https://x.com/a'); A.click('text=Keep as one'); A.wait_for_timeout(60); ck('keep as one','Meet at 7:30, bring https://x.com/a' in main(A))
+    add(A,'Meet at 7:30, bring https://x.com/a'); A.click('text=Keep as one'); A.wait_for_timeout(60); ck('keep as one','Meet at 7:30, bring x.com/a' in main(A))
     A.fill('#box','batteries'); A.click('.chip:has-text("Groceries")'); A.click('.row .go:has-text("Groceries")')
     A.wait_for_timeout(80)
     ck('chip files',all(x in main(A) for x in('Milk'.lower(),'batteries')))
@@ -80,6 +89,27 @@ with sync_playwright() as p:
     for i in range(11): last=raw('pair',{'code':'nope'})[0]
     ck('lockout',last==429)
     for v in (320,390,1100): A.set_viewport_size({'width':v,'height':700}); ck(f'no overflow {v}',A.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+    # links
+    A.set_viewport_size({'width':390,'height':844}); A.goto(U+'#/'); A.wait_for_timeout(60)
+    ck('titles need pairing',raw('title',{'url':W+'/og'})[0]==401)
+    names=A.evaluate('''[
+      'https://www.nytimes.com/2026/12/25/style/winter-coats-guide.html?smid=x','https://www.amazon.com/Apple-AirPods-Pro/dp/B0D1XD1ZV3/ref=sr_1_1','https://www.google.com/search?q=best+soup',
+      'https://www.google.com/maps/place/Eiffel+Tower/@48.8584,2.2945,17z','https://github.com/trentboeschen/fergit','https://youtu.be/dQw4w9WgXcQ','https://example.com/%E0%A4%A','https://fr.wikipedia.org/wiki/Caf%C3%A9_de_Flore'].map(u=>nameOf(u).join('|'))''')
+    ck('names from addresses '+str(names),names==['Winter coats guide|nytimes.com','Apple AirPods Pro|amazon.com','best soup|google.com','Eiffel Tower|google.com','github.com/trentboeschen/fergit|','youtu.be/dQw4w9WgXcQ|','example.com/%E0%A4%A|','Café de Flore|fr.wikipedia.org'])
+    ck('commas in addresses',A.evaluate("split('soap, https://maps.google.com/@1.5,-2.5,abc, tea').join('|')")=='soap|https://maps.google.com/@1.5,-2.5,abc|tea')
+    ck('punctuation stays out',A.evaluate("JSON.stringify(pieces('See (https://a.com/b_(c)). Ok'))")=='["See (",{"url":"https://a.com/b_(c)"},"). Ok"]')
+    add(A,W+'/hop'); ck('link saved at once','127.0.0.1/hop' in main(A) and 'http' not in main(A))
+    A.wait_for_selector('a:has-text("Tom & Ann’s café, reviewed")',timeout=9000); ck('title arrives',True)
+    link=A.locator('a:has-text("Tom & Ann")'); ck('link target',link.get_attribute('href')==W+'/hop' and link.get_attribute('rel')=='noopener noreferrer')
+    with ca.expect_page() as pop: link.click()
+    pop.value.close(); ck('opening does not check off','Tom & Ann' in main(A))
+    A.fill('#box','reviewed'); ck('finds by title',A.locator('#main .row').count()==1); A.press('#box','Escape')
+    for path in('/wall-of-text','/gone-for-good'): add(A,W+path)
+    add(A,W+'/title'); A.wait_for_selector('a:has-text("Only a title")',timeout=9000)
+    ck('bot checks and errors ignored','Wall of text' in main(A) and 'Gone for good' in main(A) and 'Just a moment' not in main(A) and 'Nope' not in main(A))
+    A.wait_for_timeout(900); A.screenshot(path=os.environ.get('SHOT',T+'/links.png'))
+    A.click('[role=checkbox][aria-label="Only a title"]'); A.wait_for_timeout(60); ck('row checks off','Only a title' not in main(A))
+    A.goto(U+'?title=A%20page,%20with%20commas&text=https://example.com/p/1'); A.wait_for_selector('.rows'); ck('shared link',A.input_value('#box')=='https://example.com/p/1'); A.press('#box','Enter'); A.wait_for_timeout(60); ck('shared title kept','A page, with commas' in main(A))
     # look and feel
     A.goto(U+'#/settings'); A.click('text=Pair another device'); A.wait_for_selector('.code')
     fonts=A.evaluate("[...new Set([...document.querySelectorAll('body, body *')].map(n=>getComputedStyle(n).fontFamily))]")

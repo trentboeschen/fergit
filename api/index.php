@@ -81,6 +81,81 @@ function backup(): void {
     } catch (Throwable $e) { error_log('Fergit backup: ' . $e->getMessage()); }
 }
 
+// Where a link may lead: public web addresses only, so a link can't be used to look inside the host's network.
+// Returns the address to connect to, or null.
+function publicIp(array $u): ?string {
+    if (!in_array(strtolower($u['scheme'] ?? ''), ['http', 'https'], true) || empty($u['host'])) return null;
+    $ip = gethostbynamel($u['host'])[0] ?? null;
+    if (defined('ALLOW_PRIVATE_LINKS') && ALLOW_PRIVATE_LINKS) return $ip;   // used by the tests
+    if (!in_array($u['port'] ?? 443, [80, 443], true)) return null;
+    return $ip && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ? $ip : null;
+}
+// Fetches a page, following redirects by hand so that every hop is checked. Returns [body, content type] or null.
+function page(string $url): ?array {
+    $end = microtime(true) + 8;
+    for ($hop = 0; $hop < 6; $hop++) {
+        $u = parse_url($url);
+        $left = (int)(($end - microtime(true)) * 1000);
+        if (!$u || $left < 100 || !($ip = publicIp($u))) return null;
+        $port = $u['port'] ?? (strtolower($u['scheme']) === 'https' ? 443 : 80);
+        $body = '';
+        $c = curl_init($url);
+        curl_setopt_array($c, [
+            CURLOPT_RESOLVE => [$u['host'] . ":$port:$ip"],
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_TIMEOUT_MS => $left,
+            CURLOPT_ENCODING => '',
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; Fergit; link titles)',
+            CURLOPT_HTTPHEADER => ['Accept: text/html,application/xhtml+xml,application/json;q=0.9', 'Accept-Language: en,*;q=0.5'],
+            // Titles are in the head, so stop there, or after 1 MB.
+            CURLOPT_WRITEFUNCTION => function ($c, $part) use (&$body) {
+                $body .= $part;
+                return strlen($body) > 1048576 || stripos($body, '</head>') !== false ? 0 : strlen($part);
+            },
+        ]);
+        curl_exec($c);
+        $status = curl_getinfo($c, CURLINFO_RESPONSE_CODE);
+        $next = curl_getinfo($c, CURLINFO_REDIRECT_URL);
+        $type = (string)curl_getinfo($c, CURLINFO_CONTENT_TYPE);
+        curl_close($c);
+        if ($status >= 300 && $status < 400 && $next) { $url = $next; continue; }
+        return $status === 200 ? [$body, $type] : null;
+    }
+    return null;
+}
+// The page's own name, or '' when it has none worth showing.
+function title(string $url): string {
+    if (!function_exists('curl_init')) return '';
+    $u = parse_url($url);
+    $host = preg_replace('/^(www|m)\./', '', strtolower($u['host'] ?? ''));
+    if (in_array($host, ['youtube.com', 'youtu.be'], true)) {
+        $r = page('https://www.youtube.com/oembed?format=json&url=' . rawurlencode($url));
+        $t = $r ? (json_decode($r[0], true)['title'] ?? '') : '';
+    } else {
+        $r = page($url);
+        if (!$r || !preg_match('~html~i', $r[1])) return '';
+        [$html, $type] = $r;
+        $t = '';
+        if (preg_match_all('/<meta\s(?:[^>"\']|"[^"]*"|\'[^\']*\')*>/i', $html, $tags)) {
+            foreach ($tags[0] as $tag) {
+                if (preg_match('/(?:property|name)\s*=\s*["\']?og:title\b/i', $tag) && preg_match('/\scontent\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $m)) { $t = $m[1] !== '' ? $m[1] : ($m[2] ?? ''); break; }
+            }
+        }
+        if (trim($t) === '' && preg_match('~<title\b[^>]*>(.*?)</title>~is', $html, $m)) $t = $m[1];
+        if (preg_match('/charset\s*=\s*["\']?([\w-]+)/i', $type, $m) || preg_match('/<meta[^>]+charset\s*=\s*["\']?([\w-]+)/i', $html, $m)) {
+            if (strtolower($m[1]) !== 'utf-8' && function_exists('iconv')) $t = @iconv($m[1], 'UTF-8//IGNORE', $t) ?: $t;
+        }
+    }
+    $t = html_entity_decode((string)$t, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $t = trim((string)preg_replace('/[\s\p{Cc}\p{Cf}]+/u', ' ', $t));   // '' if it isn't valid UTF-8
+    // Bot checks, sign-in walls and error pages say nothing about the link.
+    if (preg_match('/^(just a moment|client challenge|attention required|access (to this page has been )?denied|robot check|are you a (robot|human)|verify(ing)? (you|that you)|security check|captcha|(sign|log) ?in\b|error\b|40[34]\b|(page )?not found|forbidden|untitled)/i', $t)) return '';
+    // Nor does the site's own name, unless the link is to its front page.
+    $bare = function ($s) { return preg_replace('/[^a-z0-9]/', '', strtolower($s)); };
+    if (trim($u['path'] ?? '', '/') !== '' && in_array($bare($t), [$bare($host), $bare(explode('.', $host)[0])], true)) return '';
+    return preg_match('/^.{0,200}/u', $t, $m) ? trim($m[0]) : '';
+}
+
 if (!is_file(__DIR__ . '/../config.php')) fail(503, 'Copy config.sample.php to config.php and set your own code in it.');
 require __DIR__ . '/../config.php';
 if (strlen(SETUP_CODE) < 12) fail(503, 'Set your own SETUP_CODE (12 or more characters) in config.php first.');
@@ -132,6 +207,11 @@ case 'revoke':
     device();
     q('DELETE FROM devices WHERE id = ?', [(int)($in['id'] ?? 0)]);
     out(['ok' => true]);
+
+case 'title':
+    device();
+    $url = is_string($in['url'] ?? null) ? $in['url'] : '';
+    out(['title' => strlen($url) <= 4000 ? title($url) : '']);
 
 case 'sync':
     device();
