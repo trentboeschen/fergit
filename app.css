@@ -1,0 +1,103 @@
+:root {
+  color-scheme: light dark;
+  --bg: #F3F6F5; --card: #FFFFFF; --ink: #14211E; --soft: #586A65; --line: #DCE4E1;
+  --dock: #12312B; --dock-ink: #F1F7F5; --dock-soft: #A9C2BB; --dock-line: #2F5148;
+  --sun: #F2B632; --sun-ink: #2A1F00;
+  --kit: #1F6FB2; --stash: #A23E78; --restock: #1C7F58; --inbox: #7A6A1E; --bad: #B3362B;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E1715; --card: #172320; --ink: #E8F0ED; --soft: #9BADA7; --line: #273733;
+    --dock: #1B3931; --dock-line: #38594F;
+    --kit: #74B4EA; --stash: #E58DBE; --restock: #6CCBA0; --inbox: #D8C46A; --bad: #F08A7F;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); overscroll-behavior: none; }
+body, button, input, select { font: 400 17px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button { color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
+:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
+
+#app { position: fixed; inset: 0 0 auto; height: 100dvh; display: flex; flex-direction: column; max-width: 680px; margin: 0 auto; }
+#top { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: calc(8px + env(safe-area-inset-top)) 12px 4px 20px; }
+#top h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+#top.sub { padding-left: 6px; }
+.icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--soft); flex: none; }
+.icon svg, #add svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sync { font-size: 14px; color: var(--soft); padding: 10px 6px; }
+.sync.off { color: var(--bad); }
+
+#main { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 28px; }
+section { margin: 0 0 24px; }
+h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 8px; font-size: 15px; font-weight: 650; color: var(--soft); }
+h2 button, h2 .note { margin-left: auto; }
+.rows { background: var(--card); border-radius: 16px; overflow: hidden; }
+.row { display: flex; align-items: center; min-height: 52px; }
+.row + .row { border-top: 1px solid var(--line); }
+.row .go { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 12px; padding: 8px 4px 8px 16px; text-align: left; overflow-wrap: anywhere; }
+.row .go > span { min-width: 0; }
+.row .go small { display: block; color: var(--soft); font-size: 14px; }
+.row > .icon { margin-right: 4px; }
+.row .pad { padding-right: 16px; }
+.count { margin-left: auto; padding-right: 12px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* The box shape says what checking does: square resets, round is put away, dashed comes back. */
+.tick { flex: none; width: 26px; height: 26px; border: 2px solid var(--c); display: grid; place-items: center; }
+.tick svg { width: 18px; height: 18px; fill: none; stroke: var(--card); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.kit .tick { border-radius: 8px; } .stash .tick, .inbox .tick { border-radius: 50%; } .restock .tick { border-radius: 50%; }
+.asleep .tick { border-style: dashed; }
+.on .tick { background: var(--c); } .on .tick svg { opacity: 1; }
+.on .label { color: var(--soft); text-decoration: line-through; }
+.asleep .label { color: var(--soft); }
+.kit { --c: var(--kit); } .stash { --c: var(--stash); } .restock { --c: var(--restock); } .inbox { --c: var(--inbox); }
+.mark { flex: none; width: 12px; height: 12px; background: var(--c); border-radius: 50%; }
+.mark.kit { border-radius: 3px; } .mark.restock { background: none; border: 3px solid var(--c); }
+.tag { font-size: 14px; color: var(--soft); }
+
+.btn { min-height: 44px; padding: 8px 18px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-weight: 600; }
+.btn.main { background: var(--dock); color: var(--dock-ink); border-color: var(--dock); }
+.btn.small { min-height: 40px; padding: 4px 14px; margin-right: 10px; font-size: 16px; }
+.btn.bad { color: var(--bad); }
+.btn.wide { width: 100%; margin-top: 12px; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); margin: 0 4px 10px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--c); border-radius: 3px; }
+.hint { color: var(--soft); margin: 8px 4px; font-size: 16px; }
+.hint.err { color: var(--bad); }
+summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650; color: var(--soft); }
+
+#dock { background: var(--dock); color: var(--dock-ink); border-radius: 22px 22px 0 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
+.typing #dock { padding-bottom: 10px; }
+#chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 2px 12px; }
+#chips:empty { display: none; }
+#chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; min-height: 40px; padding: 6px 14px; border: 1px solid var(--dock-line); border-radius: 20px; font-size: 16px; color: var(--dock-ink); white-space: nowrap; }
+.chip.on { background: var(--sun); border-color: var(--sun); color: var(--sun-ink); font-weight: 600; }
+.field { display: flex; gap: 8px; }
+#box { flex: 1; min-width: 0; height: 52px; border: 0; border-radius: 14px; padding: 0 16px; background: var(--card); color: var(--ink); font-size: 18px; }
+#box::placeholder { color: var(--soft); }
+#add { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--sun); color: var(--sun-ink); display: grid; place-items: center; }
+
+#toast { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 4px 6px 4px 16px; min-height: 48px; border-radius: 14px; background: var(--ink); color: var(--bg); }
+#toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 0; font-size: 16px; }
+#toast button { min-height: 44px; padding: 0 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; flex: none; }
+
+dialog { width: min(100% - 24px, 480px); max-height: 90dvh; overflow: auto; border: 0; border-radius: 22px; padding: 20px; background: var(--bg); color: var(--ink); }
+dialog::backdrop { background: rgb(5 20 16 / .5); }
+dialog h3 { margin: 0 0 14px; font-size: 20px; }
+label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--soft); }
+.f input:not([type=checkbox]) { display: block; width: 100%; height: 48px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 17px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: 10px; }
+.check input { width: 22px; height: 22px; accent-color: var(--restock); }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 16px; }
+.pick button { min-height: 42px; padding: 6px 14px; border-radius: 21px; border: 1px solid var(--line); background: var(--card); font-size: 16px; }
+.pick button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); font-weight: 600; }
+.types button { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.types button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.types small { display: block; color: var(--soft); font-size: 14px; }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; } .acts .end { margin-left: auto; }
+.code { font: 700 30px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; text-align: center; margin: 12px 0; }
+.qr { display: block; width: 210px; height: 210px; margin: 0 auto; background: #fff; border-radius: 12px; }
+h2 .plain, h2 button { font-weight: 650; color: var(--ink); min-height: 32px; }
+h2 .plain { margin-left: 0; font-size: 20px; }
+.row > .icon svg, #top .icon:last-child svg { stroke-width: 2.6; }

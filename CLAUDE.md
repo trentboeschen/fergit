@@ -1,0 +1,25 @@
+# Fergit
+
+Personal list PWA for one user who hops between devices. The goal is the fastest possible capture: type, enter, saved. Organizing is always optional.
+
+## Constraints
+- Runs on shared PHP hosting: no Node, no build step, no long-lived connections. Sync is on change, on focus, and by polling.
+- Plain HTML, CSS and JS, all paths relative so it works in a subfolder. The CSP allows no inline scripts or styles.
+- Never commit `config.php` or anything in `data/` beyond its two guard files.
+
+## How it works
+- `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
+- Records are `list` (type `kit`, `stash` or `restock`) or `item`. Deletes set `deleted: true` so they sync.
+- Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
+- `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
+- `resolve()` decides where typed text goes. Seed records have fixed ids and `updated: 1` so synced copies always win.
+- The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
+
+## When changing things
+- Bump `VERSION` in `sw.js` or installed devices keep the old files.
+- Run `python3 tests/e2e.py`.
+
+## Not built yet
+- Push reminders for dated lists (needs a cron job on the host)
+- An "add item" web address for Siri, Shortcuts and scripts
+- Restock suggestions, from the purchase times already saved in `item.bought`

@@ -1,0 +1,35 @@
+# Fergit
+
+Fast lists of things to remember. A single-user, offline-first PWA with a small PHP and SQLite sync server that runs on ordinary shared hosting.
+
+- **Checklists** start fresh every time ("heading out"), with one-off extras.
+- **Ideas** collect under a person or event, and resurface as its date gets close.
+- **Restock** lists put checked items away until you need them again.
+
+Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file an idea for Sam.
+
+## Setup
+
+You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS.
+
+1. Copy `config.sample.php` to `config.php` and set your own code, 12 or more characters.
+2. Upload everything except `.git`, `tests` and the `.md` files. Include the hidden file `data/.htaccess`.
+3. Visit `api/index.php`. It says the server is running, or what to fix. If the data folder isn't writable, set its permissions to 755, or 775 if that isn't enough.
+4. Visit `data/.htaccess`. You should get an error page. If you see text, ask your host about `.htaccess` support.
+5. Open the app, go to Settings, and pair with your code. Pair other devices from Settings > Pair another device.
+
+On iPhone or iPad, add the app to the Home Screen first and pair inside it. Safari and the installed app store things separately.
+
+## Updating
+
+Upload the new files, but keep your own `config.php` and `data` folder. Change `VERSION` in `sw.js` with every release, or devices keep the old copy.
+
+## Backups
+
+`data` holds the live database (`db-*.sqlite`) and 14 daily copies (`backup-*.sqlite`), made on days you use the app. To restore one, delete the `db-` file and rename the backup to start with `db-`. Changes your devices already hold will sync back on top, so to undo a mistake, import an exported file in Settings instead.
+
+## Tests
+
+`pip install playwright && playwright install chromium`, then `python3 tests/e2e.py`. It runs against a temporary copy with its own PHP server.
+
+`qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT licence.

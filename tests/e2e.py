@@ -1,0 +1,85 @@
+"""End-to-end check: two simulated devices, pairing, sync, offline, undo, backups."""
+from playwright.sync_api import sync_playwright
+import atexit,glob,json,os,shutil,subprocess,sys,tempfile,time,urllib.error,urllib.request
+ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+T=tempfile.mkdtemp(); S=T+'/app'; bad=[]
+shutil.copytree(ROOT,S,ignore=shutil.ignore_patterns('.git','tests','config.php','*.sqlite','.lock'))
+open(S+'/config.php','w').write("<?php const SETUP_CODE = 'correct-horse-battery';")
+srv=subprocess.Popen(['php','-S','127.0.0.1:8099'],cwd=S,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+atexit.register(lambda:(srv.kill(),shutil.rmtree(T)))
+time.sleep(1)
+U='http://127.0.0.1:8099/'
+def raw(do,b,t=''):
+    r=urllib.request.Request(U+'api/index.php?do='+do,json.dumps(b).encode(),{'X-Device-Token':t})
+    try: return 200,json.load(urllib.request.urlopen(r))
+    except urllib.error.HTTPError as e: return e.code,json.load(e)
+def ck(n,c):
+    print('PASS' if c else 'FAIL',n)
+    if not c: bad.append(n)
+with sync_playwright() as p:
+    b=p.chromium.launch(); errs=[]
+    def dev(**k):
+        c=b.new_context(**k); g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e))); g.on('console',lambda m:m.type=='error' and errs.append(m.text)); g.goto(U); g.wait_for_selector('.rows'); return c,g
+    ph=dict(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True)
+    ca,A=dev(**ph); cb,B=dev(viewport={'width':1100,'height':800},color_scheme='dark')
+    def add(g,t): g.fill('#box',t); g.press('#box','Enter'); g.wait_for_timeout(60)
+    main=lambda g:g.inner_text('#main')
+    ck('unpaired sync refused',raw('sync',{'since':0})[0]==401)
+    add(A,'groceries: milk, eggs, bread'); ck('split','3 things' in A.inner_text('#toast'))
+    add(A,'gift sam: wireless headphones, the red ones'); ck('gift list','Gifts for Sam' in main(A))
+    add(A,'gift sam: chess set'); add(A,'Call the dentist'); ck('inbox','Call the dentist' in main(A))
+    add(A,'heading out: sunscreen'); ck('next time','next time' in A.inner_text('#toast'))
+    add(A,'Meet at 7:30, bring https://x.com/a'); A.click('text=Keep as one'); A.wait_for_timeout(60); ck('keep as one','Meet at 7:30, bring https://x.com/a' in main(A))
+    A.fill('#box','batteries'); A.click('.chip:has-text("Groceries")'); A.click('.row .go:has-text("Groceries")')
+    A.wait_for_timeout(80)
+    ck('chip files',all(x in main(A) for x in('Milk'.lower(),'batteries')))
+    A.click('text=milk'); ck('asleep','Not needed now' in main(A)); A.click('[aria-label=Back]'); A.wait_for_timeout(50)
+    add(A,'Milk'); ck('known wakes','Groceries' in A.inner_text('#toast')); 
+    # pair
+    A.goto(U+'#/settings'); A.fill('form input >> nth=0','wrong'); A.click('text="Pair device"'); A.wait_for_selector('.err:has-text("wrong or")')
+    A.fill('main form input >> nth=0','correct-horse-battery'); A.click('text="Pair device"'); A.wait_for_selector('text=Inbox')
+    A.goto(U+'#/settings'); A.click('text=Pair another device'); A.wait_for_selector('.code'); 
+    code=A.inner_text('.code'); A.click('text="Close"'); A.click('[aria-label=Back]')
+    B.goto(U+'#/pair/'+code); B.click('text="Pair device"'); B.wait_for_selector('text=Gifts for Sam')
+    ck('B has everything','Call the dentist' in main(B)); ck('no duplicate seeds',B.locator('.row:has-text("Heading out")').count()==1)
+    ck('code single use',raw('pair',{'code':code})[0]==403)
+    # kit across devices
+    B.click('[aria-label="Start Heading out"]'); B.wait_for_timeout(100); add(B,'Swimsuit'); B.click('text=Phone'); B.wait_for_timeout(700)
+    A.wait_for_selector('text=Swimsuit',timeout=9000); A.wait_for_timeout(300)
+    ck('kit synced', '5 left' in main(A)); ck('sunscreen joined','sunscreen' in main(A))
+   
+    # offline, conflict
+    A.wait_for_timeout(500); ca.set_offline(True); A.reload(); A.wait_for_selector('text=Swimsuit'); ck('offline reload',True)
+    add(A,'groceries: butter'); A.wait_for_timeout(700); ck('offline badge','Offline' in A.inner_text('#top'))
+    ca.set_offline(False); A.evaluate("dispatchEvent(new Event('online'))"); B.goto(U+'#/'); B.click('.row .go:has-text("Groceries")'); B.wait_for_selector('text=butter',timeout=9000); ck('offline catches up',True)
+    # finish + undo, delete+undo
+    A.click('.plain'); A.click('text="Finish"'); A.wait_for_timeout(100); ck('extras gone','Swimsuit' not in main(A))
+    A.click('.row .go:has-text("Heading out")'); ck('extra not in usual','Swimsuit' not in main(A)); A.click('[aria-label=Back]')
+    # often-add
+    for k in range(3):
+        A.click('[aria-label="Start Heading out"]'); A.wait_for_timeout(60); add(A,'Umbrella'); msg=A.inner_text('#toast')
+        if k<2: A.click('text="Finish"'); A.wait_for_timeout(80)
+    ck('offers permanent','Always include' in msg); A.click('text=Always include it'); A.wait_for_timeout(60); A.click('text="Finish"'); A.wait_for_timeout(60)
+    A.click('.row .go:has-text("Heading out")'); A.wait_for_timeout(80); ck('now usual','Umbrella' in main(A)); A.click('[aria-label=Back]')
+    # date
+    A.click('.row .go:has-text("Gifts for Sam")'); A.click('[aria-label="Edit list"]'); d=A.evaluate("(()=>{const d=new Date(Date.now()+12*864e5);return [2001,d.getMonth()+1,d.getDate()].map(x=>String(x).padStart(2,'0')).join('-')})()")
+    A.fill('dialog input[type=date]',d); A.click('text="Save"'); A.wait_for_timeout(80); ck('date','In 12 days' in main(A)); A.click('[aria-label=Back]'); A.wait_for_timeout(50); ck('coming up','In 12 days, 2 ideas' in main(A))
+    A.wait_for_timeout(4500)
+    A.click('text="New list"'); A.keyboard.press('Escape')
+    A.click('[aria-label="Edit Call the dentist"]'); A.click('text="Delete"'); A.wait_for_timeout(60); ck('deleted','dentist' not in main(A)); A.click('text="Undo"'); A.wait_for_timeout(60); ck('undo','dentist' in main(A))
+    # export/import
+    A.goto(U+'#/settings')
+    with A.expect_download() as dl: A.click('text="Export"')
+    dl.value.save_as(T+'/x.json'); A.goto(U+'#/'); A.click('[aria-label="Edit Call the dentist"]'); A.click('text="Delete"'); A.goto(U+'#/settings'); A.set_input_files('input[type=file]',T+'/x.json'); A.wait_for_timeout(200); A.goto(U+'#/'); A.wait_for_timeout(60); ck('import','dentist' in main(A))
+    # server wiped -> repair keeps data
+    ck('backup made',len(glob.glob(S+'/data/backup-*'))==1)
+    A.wait_for_timeout(800)
+    for f in glob.glob(S+'/data/*.sqlite'): os.remove(f)
+    A.reload(); A.wait_for_selector('text=Not paired'); A.goto(U+'#/settings'); A.fill('main form input >> nth=0','correct-horse-battery'); A.click('text="Pair device"'); A.wait_for_selector('text=Inbox')
+    A.wait_for_timeout(300); ck('wiped server refilled','Not paired' not in A.inner_text('#top') and not A.evaluate('[...recs.values()].some(r=>r.dirty)'))
+    for i in range(11): last=raw('pair',{'code':'nope'})[0]
+    ck('lockout',last==429)
+    for v in (320,390,1100): A.set_viewport_size({'width':v,'height':700}); ck(f'no overflow {v}',A.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+    errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
+    ck('no page errors '+str(errs or ''),not errs)
+sys.exit(bool(bad))

@@ -1,0 +1,6 @@
+# Your setup code and your actual lists. Never commit these.
+/config.php
+/data/*
+!/data/.htaccess
+!/data/index.php
+__pycache__/
