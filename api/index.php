@@ -3,6 +3,7 @@
 
 const DATA = __DIR__ . '/../data';
 const PAGE = 500;
+const KINDS = ['list', 'item', 'group', 'check'];   // a device only sends the kinds this names
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -336,7 +337,7 @@ case 'sync':
         $start = $seq;
         foreach ($changes as $c) {
             $id = $c['id'] ?? null; $kind = $c['kind'] ?? null; $data = $c['data'] ?? null;
-            if (!is_string($id) || $id === '' || strlen($id) > 64 || !in_array($kind, ['list', 'item'], true) || !is_array($data)) continue;
+            if (!is_string($id) || $id === '' || strlen($id) > 64 || !in_array($kind, KINDS, true) || !is_array($data)) continue;
             $json = json_encode((object)$data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if ($json === false || strlen($json) > 60000) continue;
             $updated = (int)($c['updated'] ?? 0);
@@ -351,6 +352,7 @@ case 'sync':
             'db' => $db,
             'seq' => $more ? (int)end($rows)['seq'] : $seq,
             'more' => $more,
+            'kinds' => KINDS,
             'changes' => array_map(function ($r) {
                 return ['id' => $r['id'], 'kind' => $r['kind'], 'data' => json_decode($r['data']), 'updated' => (int)$r['updated']];
             }, $rows),
