@@ -63,6 +63,7 @@ with sync_playwright() as p:
     A.wait_for_selector('text=Swimsuit',timeout=9000); A.wait_for_timeout(300)
     ck('kit synced', '5 left' in main(A)); ck('sunscreen joined','sunscreen' in main(A))
    
+    ck('nothing in /icons/, which Apache takes for itself',not os.path.exists(S+'/icons') and not any('icons/' in open(S+'/'+f).read() for f in ('index.html','manifest.webmanifest','sw.js')))
     # offline, conflict
     A.wait_for_timeout(500); ca.set_offline(True); A.reload(); A.wait_for_selector('text=Swimsuit'); ck('offline reload',True)
     add(A,'groceries: butter'); A.wait_for_timeout(700); ck('offline badge','Offline' in A.inner_text('#top'))
