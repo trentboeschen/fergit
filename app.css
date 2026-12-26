@@ -50,6 +50,11 @@ h2 button, h2 .note { margin-left: auto; }
 .count { margin-left: auto; padding-right: 12px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .count svg { width: 18px; height: 18px; margin: 0 0 -3px 8px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+.qty { flex: none; display: flex; align-items: center; }
+.qty .icon { width: 40px; color: var(--ink); } .qty svg { width: 20px; height: 20px; }
+.qty b { min-width: 20px; text-align: center; font-weight: 650; font-variant-numeric: tabular-nums; }
+.qty.off, .qty.got button { visibility: hidden; } .qty.got b { color: var(--soft); }
+
 .until { margin-left: auto; padding-left: 4px; color: var(--soft); font-size: 14px; white-space: nowrap; flex: none; }
 .rows + .rows { margin-top: 10px; }
 .dig { display: block; width: 100%; height: 48px; margin: 4px 0 14px; padding: 0 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); }
@@ -104,6 +109,11 @@ dialog::backdrop { background: rgb(5 20 16 / .5); }
 dialog h3 { margin: 0 0 14px; font-size: 20px; }
 label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--soft); }
 .f input:not([type=checkbox], .date input) { display: block; width: 100%; height: 48px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 17px; }
+.number { display: flex; gap: 8px; margin-top: 6px; }
+.f .number input:not([type=checkbox]) { width: 88px; margin: 0; text-align: center; -moz-appearance: textfield; appearance: textfield; }
+.number input::-webkit-inner-spin-button { display: none; }
+.f .number .btn { margin: 0; width: 52px; padding: 0; display: grid; place-items: center; }
+.number svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .f textarea { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); resize: vertical; }
 .f .btn { margin-top: 8px; color: var(--ink); }
 .photo { max-height: 55dvh; margin: 0 0 14px; overflow: auto; border-radius: 12px; background: var(--line); outline: none; }

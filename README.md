@@ -10,7 +10,9 @@ Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file 
 
 Lists can sit in a category, such as Shopping > Costco. Set it when you make a list, or from the three dots on the list. A category disappears when its last list leaves.
 
-On a shopping list, tick what you need, then tap To get for only those and check them off as you go. Every check-off is saved as its own record with its time, so the counts and the order cover all time and all your devices. Unticking on the same day takes the count back.
+On a shopping list, tick what you need, then tap To get for only those and check them off as you go. Every check-off is saved as its own record with its time, so the order covers all time and all your devices. Unticking on the same day takes that back.
+
+Tap + on a ticked item to get more than one, or type `milk x2`. The quantity stays with the item for next time. Any item's quantity can also be set from its three dots.
 
 While you type on a list, things already on any of your lists show up to add with a tap. The same works after a list's name (`costco: cof`) or with its chip picked.
 
