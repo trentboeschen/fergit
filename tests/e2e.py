@@ -288,6 +288,27 @@ with sync_playwright() as p:
         L.click('[aria-label=Back]'); L.click('text="New list"'); ck('sheet motion '+motion,L.evaluate("getComputedStyle(sheet).animationName")==('rise' if motion=='On' else 'none')); L.keyboard.press('Escape'); L.click('[aria-label=Settings]')
         for what in('mode','motion'): pick(L,what,'Same as device')
         ck('back to the device',now(L)==[dark]*3+[calm] and L.evaluate('localStorage.length')==0); L.emulate_media(color_scheme='light' if dark else 'dark'); till(L,lambda:now(L)[:3]==[not dark]*3); ck('device change shows without a reload',True); cl.close()
-    errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
+    # new files on the server reach an open app by themselves, but never in the middle of something
+    cu=b.new_context(reduced_motion='reduce',**ph); N=cu.new_page(); N.on('pageerror',lambda e:errs.append(str(e))); N.goto(U); N.wait_for_selector('.rows'); N.evaluate('navigator.serviceWorker.ready.then(()=>1)')
+    till(N,lambda:N.evaluate("caches.open('fergit-files').then(c=>c.keys()).then(k=>k.length)")==9 and N.evaluate('!!navigator.serviceWorker.controller'))
+    src=open(S+'/app.js').read()
+    def ver():
+        try: return N.evaluate('window.ver||0')
+        except Exception: return 0   # asked just as it was starting again
+    def ship(n): open(S+'/app.js','w').write(src+f'\nwindow.ver={n};')
+    kept=lambda n:N.evaluate("caches.open('fergit-files').then(c=>c.match('app.js')).then(r=>r.text())").endswith(f'window.ver={n};')
+    hide=lambda h:N.evaluate("h=>{Object.defineProperty(document,'hidden',{value:h,configurable:true});document.dispatchEvent(new Event('visibilitychange'))}",h)
+    def later(): N.wait_for_timeout(5200); N.evaluate("sessionStorage.removeItem('renewed')")   # past the pause between checks, and between fresh starts
+    N.evaluate('window.first=1'); N.wait_for_timeout(300); ck('first visit stays put',N.evaluate('window.first')==1)
+    later(); ship(1); N.reload(); N.wait_for_selector('.rows'); till(N,lambda:ver()==1); ck('new files on launch',True)
+    later(); N.keyboard.type('half a no'); ship(2); N.evaluate('checkFiles()'); till(N,lambda:kept(2)); N.wait_for_timeout(300)
+    ck('typing is not interrupted',ver()==1 and N.input_value('#box')=='half a no'); hide(True); N.wait_for_timeout(300); ck('unfinished note is safe',ver()==1 and N.input_value('#box')=='half a no')
+    hide(False); N.press('#box','Enter'); N.evaluate("$('toast').hidden=true"); hide(True); till(N,lambda:ver()==2); N.wait_for_selector('.rows'); ck('switches once out of sight',N.locator('.row:has-text("half a no")').count()==1)
+    later(); ship(3); hide(True); hide(False); till(N,lambda:ver()==3); ck('new files on coming back',True)
+    later(); os.rename(S+'/app.css',S+'/app.off'); ship(4); N.reload(); N.wait_for_selector('.rows'); N.wait_for_timeout(600); ck('half an upload is left alone',ver()==3 and kept(3)); os.rename(S+'/app.off',S+'/app.css')
+    later(); open(S+'/app.js','w').write('('); N.reload(); N.wait_for_timeout(600); later(); N.reload(); N.wait_for_timeout(300); dead=not N.locator('.rows').count()
+    later(); ship(6); N.reload(); N.wait_for_timeout(600); N.reload(); N.wait_for_selector('.rows'); ck('a broken release can be replaced',dead and ver()==6)
+    cu.set_offline(True); N.reload(); N.wait_for_selector('.rows'); ck('still opens offline',ver()==6); cu.close(); open(S+'/app.js','w').write(src)
+    errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED','Unexpected end of input'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))
