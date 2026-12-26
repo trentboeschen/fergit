@@ -276,6 +276,18 @@ with sync_playwright() as p:
     M.fill('#box','milk'); M.click('.go:has-text("milk")'); M.wait_for_timeout(30); ck('found item lights up',M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1 and M.evaluate("main.getAnimations().length")==1); rest()
     M.fill('#box','Milk'); M.press('#box','Enter'); ck('already there lights up',live('milk')==1 and M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1); rest()
     M.click('[aria-label=Back]'); rest(); M.click('[aria-label="Start Heading out"]'); M.wait_for_selector('.bar'); rest(); slow(True); M.click('text=Phone'); ck('bar grows from where it was',M.evaluate("document.querySelector('.bar i').offsetWidth")==0); slow(False); rest(); ck('bar ends right',M.evaluate("document.querySelector('.bar i').offsetWidth")>50)
+    # look and motion: follow the device until forced, from the first paint on, and tell other tabs
+    for scheme,reduce,mode,motion in(('light','no-preference','Dark','Off'),('dark','reduce','Light','On')):
+        cl=b.new_context(**ph,color_scheme=scheme,reduced_motion=reduce); L=cl.new_page(); L.on('pageerror',lambda e:errs.append(str(e))); L.goto(U+'#/settings'); K=cl.new_page(); K.goto(U+'#/settings')
+        now=lambda g:g.evaluate("[getComputedStyle(document.body).backgroundColor==='rgb(14, 23, 21)',getComputedStyle(document.documentElement).colorScheme==='dark',document.querySelector('meta[name=theme-color]').content==='#0E1715',!moves()]")
+        pick=lambda g,what,t:g.click('[data-look=%s] >> text="%s"'%(what,t)); on=lambda g:g.locator('[data-look] [aria-pressed=true]').all_inner_texts()
+        dark,calm=scheme=='dark',reduce=='reduce'; ck('follows the device '+scheme,now(L)==[dark]*3+[calm] and on(L)==['Same as device']*2)
+        pick(L,'mode',mode); pick(L,'motion',motion); ck('forced '+mode+', motion '+motion,now(L)==[not dark]*3+[not calm] and on(L)==[mode,motion])
+        till(K,lambda:on(K)==[mode,motion]); L.bring_to_front(); ck('other tab follows',now(K)[:3]==[not dark]*3 and K.evaluate('look.still')==(not calm))
+        L.route('**/app.js',lambda r:r.abort()); L.reload(); ck('kept, and there before the app starts',L.evaluate("[document.documentElement.classList.contains('dark'),look.still]")==[not dark,not calm]); L.unroute('**/app.js'); L.reload(); L.wait_for_selector('[data-look]')
+        L.click('[aria-label=Back]'); L.click('text="New list"'); ck('sheet motion '+motion,L.evaluate("getComputedStyle(sheet).animationName")==('rise' if motion=='On' else 'none')); L.keyboard.press('Escape'); L.click('[aria-label=Settings]')
+        for what in('mode','motion'): pick(L,what,'Same as device')
+        ck('back to the device',now(L)==[dark]*3+[calm] and L.evaluate('localStorage.length')==0); L.emulate_media(color_scheme='light' if dark else 'dark'); till(L,lambda:now(L)[:3]==[not dark]*3); ck('device change shows without a reload',True); cl.close()
     errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))

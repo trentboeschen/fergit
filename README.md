@@ -28,6 +28,8 @@ To keep the text in a photo on iPhone, iPad or Mac, open the photo, select its t
 
 To do it in one go, make the Apple Shortcut described in Settings > Set up the Shortcut. It takes a photo, reads the text and saves both to the Inbox, without opening the app. Scripts can use the same address: `curl -F text='Call Sam' 'ADDRESS'`.
 
+Fergit follows your device for light or dark and for reduced motion. To force either one, use Settings > Look and motion. The choice applies to that device only.
+
 ## Setup
 
 You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl` and `mbstring`, which most hosts have.

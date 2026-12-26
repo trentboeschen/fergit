@@ -1,17 +1,17 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --bg: #F3F6F5; --card: #FFFFFF; --ink: #14211E; --soft: #586A65; --line: #DCE4E1;
   --dock: #12312B; --dock-ink: #F1F7F5; --dock-soft: #A9C2BB; --dock-line: #2F5148;
   --sun: #F2B632; --sun-ink: #2A1F00;
   --kit: #1F6FB2; --stash: #A23E78; --restock: #1C7F58; --inbox: #7A6A1E; --bad: #B3362B;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0E1715; --card: #172320; --ink: #E8F0ED; --soft: #9BADA7; --line: #273733;
-    --dock: #1B3931; --dock-line: #38594F;
-    --kit: #74B4EA; --stash: #E58DBE; --restock: #6CCBA0; --inbox: #D8C46A; --bad: #F08A7F;
-  }
+/* look.js sets 'dark' and 'still' on <html>, from Settings or else from the device. */
+:root.dark {
+  color-scheme: dark;
+  --bg: #0E1715; --card: #172320; --ink: #E8F0ED; --soft: #9BADA7; --line: #273733;
+  --dock: #1B3931; --dock-line: #38594F;
+  --kit: #74B4EA; --stash: #E58DBE; --restock: #6CCBA0; --inbox: #D8C46A; --bad: #F08A7F;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -129,10 +129,8 @@ h2 .plain { margin-left: 0; font-size: 20px; }
 dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
 
 /* Motion that belongs to a control. What moves on the page itself is in app.js, under motion. */
-@media (prefers-reduced-motion: no-preference) {
-  .btn:active, .chip:active, .pick button:active, .icon:active, #add:active, #snap:active { transform: scale(.94); }
-  dialog[open] { animation: rise .18s cubic-bezier(.2, .8, .2, 1); }
-  dialog[open]::backdrop { animation: dim .18s ease-out; }
-}
+:root:not(.still) :is(.btn, .chip, .pick button, .icon, #add, #snap):active { transform: scale(.94); }
+:root:not(.still) dialog[open] { animation: rise .18s cubic-bezier(.2, .8, .2, 1); }
+:root:not(.still) dialog[open]::backdrop { animation: dim .18s ease-out; }
 @keyframes rise { from { transform: translateY(28px); opacity: 0; } }
 @keyframes dim { from { opacity: 0; } }
