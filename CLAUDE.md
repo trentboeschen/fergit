@@ -14,6 +14,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Records are `list` (type `kit`, `stash` or `restock`, shown as Shopping), `item`, `group` (a category, named by `list.group`) or `check`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add or taking back a tick sets `deleted: true`, so it syncs.
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
 - Each check-off is a `check` record: `item`, `at` and `got` (when it was bought, 0 until then). `times()` counts them, plus the older `item.bought`. Never keep a count on the item: two devices would overwrite each other.
+- `item.qty` is how many (missing: 1). It stays for the next trip, and `check.qty` keeps what was bought. `times()` only sorts and is never shown, so it can't be mistaken for a quantity. `amount()` reads "milk x2" and "2x milk".
 - On a `restock` list `done: 0` means needed, so All items shows it ticked and To get (`#/l/<id>/get`) shows it unticked. `byTimes()` fixes the order when the list is opened, so rows don't move while tapping.
 - A new record kind must be added to `KINDS` in `api/index.php`. The server names them in each sync and devices hold back the rest, so an older server can't drop them.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.

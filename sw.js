@@ -1,5 +1,5 @@
 // Change VERSION whenever you change any app file, so devices pick it up.
-const VERSION = 'fergit-11';
+const VERSION = 'fergit-12';
 const FILES = ['./', 'app.css', 'look.js', 'app.js', 'qrcode.js', 'manifest.webmanifest', 'icons/192.png', 'icons/512.png', 'icons/apple.png'];
 
 self.addEventListener('install', e => {
