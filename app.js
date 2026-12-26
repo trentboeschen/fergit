@@ -696,8 +696,8 @@ function drawChips() {
 /* ---------- motion: each one shows where something came from, went or landed ----------
    The page is always drawn in its final state first and the motion plays over it, so it never holds up typing or a tap.
    'data-r' names the parts of a page. A path of those names says whether a part came, went or stayed between two draws. */
-const EASE = 'cubic-bezier(.2, .8, .2, 1)', still = matchMedia('(prefers-reduced-motion: reduce)');
-const moves = () => !still.matches && !document.hidden;
+const EASE = 'cubic-bezier(.2, .8, .2, 1)';
+const moves = () => !look.still && !document.hidden;
 const landed = new Map();   // ids of what was just added, to show where it went, and whether it made a new row
 let scene = '', effects = [], swiped = false;
 const flat = { height: '0px', minHeight: '0px', marginTop: '0px', marginBottom: '0px', opacity: 0, overflow: 'hidden' };
@@ -706,7 +706,7 @@ const EFFECTS = {
   open: [200, n => [n.animate([flat, full(n)], { duration: 200, easing: EASE })]],
   tick: [180, n => [n.querySelector('.tick').animate([{ transform: 'scale(.75)' }, { transform: 'scale(1.12)', offset: .6 }, { transform: 'none' }], { duration: 180, easing: 'ease-out' }),
     n.querySelector('.tick path').animate([{ strokeDasharray: 24, strokeDashoffset: 24 }, { strokeDasharray: 24, strokeDashoffset: 0 }], { duration: 180, easing: 'ease-out' })]],
-  /* A change of color is no movement, so this one also shows when the device asks for less motion. */
+  /* A change of color is no movement, so this one also shows with motion off. */
   flash: [900, n => [n.animate([{ backgroundColor: 'rgb(242 182 50 / .45)' }, { backgroundColor: 'rgb(242 182 50 / 0)' }], { duration: 900, easing: 'ease-in' })]],
 };
 const start = (n, name) => { effects.push({ path: n.path, name, t: performance.now() }); EFFECTS[name][1](n); };
@@ -1033,9 +1033,20 @@ function drawArchive() {
 /* ---------- settings ---------- */
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows PC' : 'Computer'; };
 
+/* The choices for one part of look.js. '' follows the device. */
+function lookPick(what, title, choices) {
+  const row = el('div', { class: 'pick', role: 'group', 'aria-label': title, 'data-look': what }), mark = () => { for (const b of row.children) { const on = b.value === look[what]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
+  row.append(...choices.map(([value, label]) => el('button', { type: 'button', value, onclick: () => { look.set(what, value); mark(); } }, label)));
+  mark(); row.mark = mark;
+  return el('div', { class: 'f' }, title, row);
+}
+
 function drawSettings(code = '') {
   const paired = meta.token && state !== 'unpaired', main = $('main'), out = [];
   out.push(el('section', {}, el('h2', {}, 'Archive'), el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, 'Open archive')));
+  out.push(el('section', {}, el('h2', {}, 'Look and motion'), el('p', { class: 'hint' }, 'These apply to this device only.'),
+    lookPick('mode', 'Light or dark', [['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]),
+    lookPick('motion', 'Motion', [['', 'Same as device'], ['on', 'On'], ['off', 'Off']])));
   if (!paired) {
     const c = el('input', { value: code, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, required: true }), n = el('input', { value: deviceName() }), err = el('p', { class: 'hint err', role: 'alert' });
     out.push(el('section', {}, el('h2', {}, 'Pair this device'), el('p', { class: 'hint' }, 'For your first device, use the setup code from config.php. After that, get a code from a device that’s already paired.'),
@@ -1163,6 +1174,8 @@ if (window.visualViewport) {
   };
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
 }
+/* Changed in another tab. */
+addEventListener('storage', () => { look.read(); for (const row of document.querySelectorAll('[data-look]')) row.mark(); });
 if (tab) tab.onmessage = async () => { await load(); render(); };
 
 (async () => {
