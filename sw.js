@@ -1,7 +1,7 @@
 /* The app always opens from the copy kept here, so opening never waits for the network. Each time it opens or comes
    back, the files are compared with the server's in the background. app.js decides when it's fine to show new ones. */
 const CACHE = 'fergit-files', STAMP = 'stamp';   // STAMP holds the time the files here last changed
-const FILES = ['./', 'app.css', 'look.js', 'app.js', 'qrcode.js', 'manifest.webmanifest', 'icons/quill-192.png', 'icons/quill-512.png', 'icons/quill-apple.png'];
+const FILES = ['./', 'app.css', 'look.js', 'app.js', 'qrcode.js', 'manifest.webmanifest', 'logo/192.png', 'logo/512.png', 'logo/apple.png'];
 
 const same = (a, b) => { const x = new Uint8Array(a), y = new Uint8Array(b); return x.length === y.length && x.every((v, i) => v === y[i]); };
 /* 'no-cache' asks the server every time, but a file that hasn't changed isn't sent again. */
