@@ -6,7 +6,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Runs on shared PHP hosting: no Node, no build step, no long-lived connections. Sync is on change, on focus, and by polling.
 - Plain HTML, CSS and JS, all paths relative so it works in a subfolder. The CSP allows no inline scripts or styles.
 - Never commit `config.php` or anything in `data/` beyond its two guard files.
-- No flourish: no animation, confetti or decoration. The fun is in how quickly notes can be written and found.
+- Motion and a little flourish are welcome when they do a job: showing where something came from, went or landed, or that a tap worked. No confetti or decoration. The fun is in how quickly notes can be written and found, so motion never delays typing or a tap.
 - Only sans fonts: use `--sans` in `app.css`, never serif or monospace.
 
 ## How it works
@@ -20,6 +20,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - `item.until` is the last day a note shows (`''` or missing: it stays). Expiry is never written, `away()` works it out from the local day, which turns over at 4 AM. New Inbox notes get today; ideas, photos and Shortcut notes stay. Only the Inbox and `stash` lists expire (`canExpire()`).
 - `grouped()` splits records into the everyday lists and `archive`. The archive only shows at `#/archive`, never in the box's results.
 - The one box saves and finds: `matches()` shows results while typing, and Enter always saves. When the text is going to a list, `options()` puts items from every list above them, and tapping one adds it with `capture(text, list, pick)`.
+- Motion: `render()` draws the final page first, then `showChange()` compares it with the old one by the `data-r` names and plays the difference over it. A row that left stays in the page as an `inert` copy until it has closed. Give a new kind of row or section a `data-r`, unique within its parent. With reduced motion only the color flash is left.
 - Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - Photos: an item with `photo` (its size), `thumb` (a small data URL) and `words` (the text in it). The JPEG is in its own IndexedDB, `fergit-photos`, and on the server as `data/photo-<id>.jpg`. `movePhotos()` sends and fetches them after a sync.
 - A web page can't call Apple's text recognition. The photo sheet shows a real, selectable `<img>` so Live Text works on it, and the text is pasted into `words`.

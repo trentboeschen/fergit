@@ -93,7 +93,7 @@ summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650;
 #box { flex: 1; min-width: 0; height: 52px; border: 0; border-radius: 14px; padding: 0 16px; background: var(--card); color: var(--ink); font-size: 18px; }
 #box::placeholder { color: var(--soft); }
 #snap { flex: none; width: 44px; height: 52px; display: grid; place-items: center; }
-#add { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--sun); color: var(--sun-ink); display: grid; place-items: center; }
+#add { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--sun); color: var(--sun-ink); display: grid; place-items: center; overflow: hidden; }
 
 #toast { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 4px 6px 4px 16px; min-height: 48px; border-radius: 14px; background: var(--ink); color: var(--bg); }
 #toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 0; font-size: 16px; }
@@ -127,3 +127,12 @@ h2 .plain { margin-left: 0; font-size: 20px; }
 .row > .icon svg, #top .icon:last-child svg { stroke-width: 2.6; }
 /* A long sheet scrolls under its buttons, so Save is always in reach. */
 dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
+
+/* Motion that belongs to a control. What moves on the page itself is in app.js, under motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .btn:active, .chip:active, .pick button:active, .icon:active, #add:active, #snap:active { transform: scale(.94); }
+  dialog[open] { animation: rise .18s cubic-bezier(.2, .8, .2, 1); }
+  dialog[open]::backdrop { animation: dim .18s ease-out; }
+}
+@keyframes rise { from { transform: translateY(28px); opacity: 0; } }
+@keyframes dim { from { opacity: 0; } }
