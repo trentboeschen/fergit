@@ -10,6 +10,10 @@ Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file 
 
 The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
 
+A new note in the Inbox is for today: it moves to the archive at 4 the next morning. Tap Keep after saving to make it stay. While typing, tap the Today chip for a few days, a week or a date. To change it later, tap the three dots on the note. Ideas and photos stay unless you give them a day, and so does anything sent by a Shortcut or script.
+
+Nothing is deleted. Notes you check off, archive or let expire go to Settings > Open archive, where you can find and restore them. They don't show up anywhere else.
+
 Pasted links show as readable names. Each one gets a name from its address straight away, then the page's own title if your server can read it. Tap the name to open the link, or the rest of the row to check it off.
 
 Tap the camera to take or choose photos. Anything already typed becomes the note. Photos are saved as JPEGs of up to 2000 pixels, without the camera's location data.
@@ -38,7 +42,7 @@ Upload the new files, but keep your own `config.php` and `data` folder. Change `
 
 `data` holds the live database (`db-*.sqlite`) and 14 daily copies (`backup-*.sqlite`), made on days you use the app. To restore one, delete the `db-` file and rename the backup to start with `db-`. Changes your devices already hold will sync back on top, so to undo a mistake, import an exported file in Settings instead.
 
-Photos are single files, `data/photo-*.jpg`. They aren't in the daily copies or in exported files, so copy them yourself if you want a second copy. The server removes a photo 30 days after you delete it.
+Photos are single files, `data/photo-*.jpg`. They aren't in the daily copies or in exported files, so copy them yourself if you want a second copy. Archived photos are kept. Only a photo you added and then undid is removed, 30 days later.
 
 ## Tests
 

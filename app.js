@@ -139,7 +139,7 @@ async function addPhotos(files) {
   if (!files.length) return;
   /* Anything already typed goes with the photo, and says where it belongs. */
   const text = $('box').value, r = text.trim() ? resolve(text) : { list: getList(view.id) || getList(target), body: '' };
-  const l = r.make ? newList('stash', r.make) : r.list, once = onceFor(l), out = [];
+  const l = r.make ? newList('stash', r.make) : r.list, once = { ...onceFor(l), until: untilFor(l, true) }, out = [];
   $('box').value = ''; typed(); toast(files.length > 1 ? 'Saving ' + files.length + ' photos' : 'Saving photo');
   let wrong = '';
   for (const f of files) {
@@ -151,7 +151,7 @@ async function addPhotos(files) {
   if (!out.length) { if (!$('box').value) $('box').value = text; typed(); return toast(wrong); }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const undo = commit(r.make ? [l, ...out] : out);
-  toast(wrong || (out.length > 1 ? out.length + ' photos' : r.body ? say(out[0]) : 'Photo') + ' added to ' + (l ? l.name : 'Inbox') + (once.once === 'next' ? ' for next time' : ''), [['Undo', undo]]);
+  toast(wrong || (out.length > 1 ? out.length + ' photos' : r.body ? say(out[0]) : 'Photo') + ' added to ' + (l ? l.name : 'Inbox') + (once.once === 'next' ? ' for next time' : stays(once.until)), [['Undo', undo]]);
 }
 /* The full picture, from this device or else from the server. */
 async function photoBytes(id) {
@@ -175,7 +175,7 @@ async function movePhotos() {
     const gone = [...have].filter(id => recs.has(id) && recs.get(id).deleted && recs.get(id).updated < old);
     if (gone.length) await inPics('readwrite', (bytes, s) => { for (const id of gone) { bytes.delete(id); s.delete(id); } });
     const live = [...recs.values()].filter(r => r.photo && !r.deleted).sort((a, b) => b.created - a.created);
-    const todo = [...live.filter(r => have.has(r.id) && sent.get(r.id) !== meta.db), ...live.filter(r => !r.done).slice(0, 100).filter(r => !have.has(r.id))];
+    const todo = [...live.filter(r => have.has(r.id) && sent.get(r.id) !== meta.db), ...live.filter(r => !r.done && !away(r)).slice(0, 100).filter(r => !have.has(r.id))];
     let trouble = todo.length ? stuck : '';
     for (const { id } of todo) {
       if (Date.now() < (waits.get(id) || 0)) continue;
@@ -223,6 +223,41 @@ function write(changed) {
   save(out); render(); soon();
 }
 
+/* ---------- how long a note stays ----------
+   'until' is the last day a note shows, or '' to stay. Nothing is written when that day passes: each device works it out. */
+const dayOf = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+const dayPlus = n => { const t = new Date(); return dayOf(new Date(t.getFullYear(), t.getMonth(), t.getDate() + n)); };
+/* The day turns over at 4 in the morning, so a note doesn't vanish on someone still up. */
+const dayNow = () => dayOf(new Date(Date.now() - 4 * 36e5));
+const asDate = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d); };
+/* Checklists and restock lists have their own rhythm, so only the Inbox and ideas can expire. */
+const canExpire = l => !l || l.type === 'stash';
+let life = null, picking = false;   // what was chosen for the note being typed, null for the usual
+const untilFor = (l, photo) => !canExpire(l) ? '' : life ?? (l || photo ? '' : dayPlus(0));
+function untilWords(day) {
+  const n = Math.round((asDate(day) - asDate(dayPlus(0))) / 864e5);
+  return n <= 0 ? 'Today' : n === 1 ? 'Tomorrow' : asDate(day).toLocaleDateString(undefined, n < 7 ? { weekday: 'short' } : { month: 'short', day: 'numeric' });
+}
+const LIVES = () => [['Today', dayPlus(0)], ['Keep', ''], ['3 days', dayPlus(3)], ['1 week', dayPlus(7)]];
+/* A real date field lies over the label, because a phone only opens its picker for a tap on one. */
+function dateButton(until, cls, set) {
+  const own = until && !LIVES().some(([, d]) => d === until);
+  return el('label', { class: 'date ' + cls + (own ? ' on' : '') }, own ? untilWords(until) : 'Date',
+    el('input', { type: 'date', min: dayPlus(0), value: until || '', 'aria-label': 'Last day to show it',
+      onclick: e => { try { e.target.showPicker(); } catch { /* the tap itself opens it */ } },
+      onchange: e => { const v = e.target.value; if (v >= dayPlus(0)) { e.target.blur(); set(v); } } }));
+}
+/* Why and when something left the everyday lists, or null while it is still in them. */
+function away(r) {
+  if (r.archived) return { at: r.archived, why: 'Archived' };
+  if (r.kind === 'list') return null;
+  const l = getList(r.list);
+  if (!l && r.done) return { at: r.done, why: 'Done' };
+  return r.until && canExpire(l) && r.until < dayNow() ? { at: +asDate(r.until) + 864e5, why: 'Expired', day: r.until } : null;
+}
+/* A one-off extra from an earlier run. It stays with its checklist too, to notice what is often added. */
+const pastExtra = i => { const l = getList(i.list); return l && l.type === 'kit' && i.once && i.once !== 'next' && i.once !== l.run ? { at: i.once, why: 'Used' } : null; };
+
 /* ---------- lists and items ---------- */
 const TYPES = {
   kit: ['Checklist', 'The same things each time. Starts fresh every use.'],
@@ -231,17 +266,23 @@ const TYPES = {
 };
 function grouped() {
   if (index) return index;
-  const all = [...recs.values()].filter(r => !r.deleted), items = new Map();
+  const all = [], items = new Map(), archive = [];
+  for (const r of recs.values()) {
+    if (r.deleted) continue;
+    const gone = away(r), old = gone || (r.kind === 'item' && pastExtra(r));
+    if (old) archive.push({ r, ...old });
+    if (!gone) all.push(r);
+  }
   for (const i of all) {
     if (i.kind !== 'item') continue;
     const id = getList(i.list) ? i.list : null;
     items.has(id) ? items.get(id).push(i) : items.set(id, [i]);
   }
   for (const group of items.values()) group.sort((a, b) => a.order - b.order);
-  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items };
+  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items, archive: archive.sort((a, b) => b.at - a.at) };
 }
 const lists = () => [...grouped().lists];
-const getList = id => { const l = id && recs.get(id); return l && !l.deleted ? l : null; };
+const getList = id => { const l = id && recs.get(id); return l && !l.deleted && !l.archived ? l : null; };
 const itemsOf = id => [...(grouped().items.get(id) || [])];
 const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
 const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
@@ -315,6 +356,7 @@ const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).joi
 /* On a checklist, whether something new is for every time or only for one. */
 const onceFor = l => l && l.type === 'kit' && !(view.id === l.id && (kitMode || (l.run ? 'once' : 'always')) === 'always') ? { once: l.run || 'next' } : {};
 const shared = {};      // titles that came along with a shared address
+const stays = until => !until ? '' : until === dayPlus(0) ? ' for today' : ' until ' + dateWords(asDate(until));
 function capture(text, force) {
   if (!text.trim()) return;
   $('box').value = '';
@@ -322,6 +364,7 @@ function capture(text, force) {
   const out = [];
   let l = r.list;
   if (r.make) { l = newList('stash', r.make); out.push(l); }
+  const until = untilFor(l), chosen = life || '';
   const isStash = l && l.type === 'stash';
   const parts = isStash ? [r.body] : split(r.body);
   let already = 0; const kept = [];
@@ -333,7 +376,7 @@ function capture(text, force) {
       if (kept.includes(norm(t))) continue;
     }
     if (l && l.type === 'kit' && kitItems(l).some(i => norm(i.text) === norm(t))) { already++; continue; }
-    const more = onceFor(l);
+    const more = { ...onceFor(l), until };
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
     if (url) more.names = { [url]: shared[url] };
@@ -347,12 +390,13 @@ function capture(text, force) {
   const acts = [['Undo', undo]];
   let msg = (items.length > 1 ? items.length + ' things added to ' : say(items[0]) + ' added to ') + where;
   if (l && l.type === 'kit' && !l.run && items.some(i => i.once)) msg += ' for next time';
-  if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit([newItem(l ? l.id : null, r.body, items[0].once ? { once: items[0].once } : {})]); }]);
-  else if (r.prefix) acts.unshift(['New list “' + r.prefix + '”', () => { undo(); const n = newList('stash', r.prefix); commit([n, newItem(n.id, r.rest)]); }]);
+  else if (items.length) msg += stays(items[0].until);
+  if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit([newItem(l ? l.id : null, r.body, { until, ...(items[0].once ? { once: items[0].once } : {}) })]); }]);
+  else if (r.prefix) acts.unshift(['New list “' + r.prefix + '”', () => { undo(); const n = newList('stash', r.prefix); commit([n, newItem(n.id, r.rest, { until: chosen })]); }]);
   else if (l && l.type === 'kit' && items[0].once) {
     const past = itemsOf(l.id).filter(i => i.once && i.once !== items[0].once && norm(i.text) === norm(items[0].text));
     if (past.length >= 2) { msg = 'You often add ' + say(items[0]); acts.unshift(['Always include it', () => commit([{ ...recs.get(items[0].id), once: 0 }])]); }
-  }
+  } else if (until && !l) acts.unshift(['Keep', () => { const back = commit(items.map(i => ({ ...recs.get(i.id), until: '' }))); toast(say(items[0]) + ' stays until you archive it', [['Undo', back]]); }]);
   toast(msg, acts);
 }
 
@@ -378,17 +422,17 @@ function finishKit(l) {
 
 /* ---------- finding: the box that saves also finds, as you type ---------- */
 let finding = false, reveal = null;
+const words = text => norm(text).split(' ').filter(Boolean);
+const has = (key, t) => (' ' + key).includes(' ' + t);
+/* Every word has to be there, and at least one of them in the note itself rather than its list's name. */
+const fits = (i, name, toks) => { const mine = toks.filter(t => has(findKey(i), t)); return mine.length > 0 && toks.every(t => mine.includes(t) || has(name, t)); };
 function matches(text) {
-  const toks = norm(text).split(' ').filter(Boolean);
+  const toks = words(text), all = lists();
   if (toks.join('').length < 2) return [];
-  const has = (key, t) => (' ' + key).includes(' ' + t), all = lists();
   const found = all.filter(l => toks.every(t => has(norm(l.name), t)));
   for (const l of [null, ...all]) {
-    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null).filter(i => !i.done) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
-    for (const i of items) {
-      const mine = toks.filter(t => has(findKey(i), t));
-      if (mine.length && toks.every(t => mine.includes(t) || has(name, t))) found.push(i);
-    }
+    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
+    for (const i of items) if (fits(i, name, toks)) found.push(i);
   }
   const put = r => r.kind === 'item' && r.done ? 1 : 0;
   return found.sort((a, b) => put(a) - put(b)).slice(0, 12);
@@ -414,7 +458,8 @@ function typed() {
 }
 
 /* ---------- drawing ---------- */
-let view = { name: 'home', id: null };
+let view = { name: 'home', id: null }, drawn = '';
+const aside = () => view.name === 'settings' || view.name === 'archive';   // pages without the box
 const btnIcon = (d, label, fn, k) => el('button', { type: 'button', class: 'icon', 'aria-label': label, onclick: fn, 'data-k': k }, svg(d));
 
 function itemRow(i, l, opts = {}) {
@@ -424,14 +469,14 @@ function itemRow(i, l, opts = {}) {
   const asleep = type === 'restock' && i.done;
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
   const linked = urlsIn(i.text).length > 0, k = 't' + i.id;
-  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag));
+  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) && el('span', { class: 'until' }, untilWords(i.until));
   const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
   const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
   return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}` },
     /* A link can't sit inside a button, so here the row is a plain box: the link opens, the rest checks it off. */
-    linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label)
-      : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label)
-        : el('button', { ...box, class: 'go', onclick: act }, tick(), label),
+    linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label, last)
+      : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label, last)
+        : el('button', { ...box, class: 'go', onclick: act }, tick(), label, last),
     i.photo ? el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(i), onclick: () => editItem(i), 'data-k': 'e' + i.id }, el('img', { src: i.thumb, alt: '' }))
       : btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
@@ -448,8 +493,9 @@ function drawHome() {
       left.length ? el('div', { class: 'rows' }, left.map(i => itemRow(i, l)))
         : el('button', { type: 'button', class: 'btn main wide', onclick: () => finishKit(l) }, 'Finish')));
   }
-  const inbox = itemsOf(null).filter(i => !i.done);
-  if (inbox.length) out.push(block('Inbox', inbox.map(i => itemRow(i, null))));
+  /* Notes with a last day come first, so the ones that stay can pile up without burying them. */
+  const inbox = itemsOf(null), groups = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
+  if (groups.length) out.push(el('section', {}, el('h2', {}, 'Inbox'), groups.map(g => el('div', { class: 'rows' }, g.map(i => itemRow(i, null))))));
   const soonLists = all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0 && d.days <= 28).sort((a, b) => a[1].days - b[1].days);
   if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row' },
     el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
@@ -492,6 +538,7 @@ function drawTop() {
   top.className = view.name === 'home' ? '' : 'sub';
   const back = btnIcon(I.back, 'Back', () => location.hash = '#/');
   if (view.name === 'home') top.replaceChildren(el('h1', {}, 'Fergit'), syncBadge() || '', btnIcon(I.gear, 'Settings', () => location.hash = '#/settings'));
+  else if (view.name === 'archive') top.replaceChildren(btnIcon(I.back, 'Back', () => location.hash = '#/settings'), el('h1', {}, 'Archive'));
   else if (view.name === 'settings') top.replaceChildren(back, el('h1', {}, 'Settings'));
   else top.replaceChildren(back, el('h1', {}, l.name), btnIcon(I.more, 'Edit list', () => editList(l)));
 }
@@ -507,15 +554,26 @@ function syncBadge() {
 function drawChips() {
   const text = $('box').value, box = $('chips');
   const l = getList(view.id);
-  if (view.name === 'settings') return box.replaceChildren();
+  if (aside()) return box.replaceChildren();
+  if (box.contains(document.activeElement) && document.activeElement.type === 'date') return;   // its picker is open
+  if (!text.trim()) { life = null; picking = false; }
   const chip = (label, on, fn) => el('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); }, onclick: fn }, label);
+  /* Only while something is being typed: one chip that says how long it stays, and opens the choices. */
+  const choose = v => { life = v; picking = false; drawChips(); $('box').focus(); };
+  const lifeChip = to => {
+    const until = untilFor(to), c = chip(until ? untilWords(until) : 'Keep', false, () => { picking = true; drawChips(); });
+    c.classList.add('life'); c.removeAttribute('aria-pressed'); c.setAttribute('aria-label', 'How long it stays: ' + c.textContent); return c;
+  };
+  const lifeChips = to => { const now = untilFor(to); return [...LIVES().map(([t, d]) => chip(t, now === d, () => choose(d))), dateButton(now, 'chip', choose)].map(c => { c.classList.add('short'); return c; }); };
   if (l) {
-    if (l.type !== 'kit') return box.replaceChildren();
+    if (l.type !== 'kit') return box.replaceChildren(...(!text.trim() || !canExpire(l) ? [] : picking ? lifeChips(l) : [lifeChip(l)]));
     const mode = kitMode || (l.run ? 'once' : 'always');
     const set = m => () => { kitMode = m; drawChips(); };
     return box.replaceChildren(chip('Every time', mode === 'always', set('always')), chip(l.run ? 'Just this time' : 'Next time only', mode === 'once', set('once')));
   }
   const r = text.trim() ? resolve(text) : { list: getList(target) };
+  const to = r.make ? { type: 'stash' } : r.list, timed = text.trim() && canExpire(to);
+  if (picking && timed) { box.replaceChildren(...lifeChips(to)); box.scrollLeft = 0; return; }
   const last = norm(split(r.body || '').pop() || '');
   const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => itemKey(i).startsWith(last)) ? 1e5 : 0)
     + (x.type === 'kit' && x.run ? 1e4 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
@@ -524,25 +582,28 @@ function drawChips() {
     else { target = target === x.id ? null : x.id; drawChips(); $('box').focus(); }
   }));
   if (r.make) chips.unshift(chip('New: ' + r.make, true, () => capture($('box').value)));
+  if (timed) chips.unshift(lifeChip(to));
   box.replaceChildren(...chips); box.scrollLeft = 0;
 }
 
 function render() {
   if (view.id && !getList(view.id)) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
   const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
-  drawTop();
-  if (view.name !== 'settings') {
+  drawTop(); drawn = dayNow();
+  if (view.name === 'archive') fillArchive();
+  else if (view.name !== 'settings') {
     const found = matches($('box').value);
     finding = found.length > 0;
     main.replaceChildren(...(finding ? [block('Found', found.map(matchRow))] : view.id ? drawList(getList(view.id)) : drawHome()));
   }
-  $('dock').hidden = view.name === 'settings';
+  $('dock').hidden = aside();
   drawChips(); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
 }
 function route() {
   const h = location.hash.slice(2).split('/');
-  view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1] } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
+  view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
+  if (view.name === 'archive') drawArchive();
   target = null; kitMode = ''; openDone = !!(reveal && reveal.done);
   render(); $('main').scrollTop = 0;
   const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
@@ -587,27 +648,33 @@ function photoParts(i) {
 function editItem(i) {
   i = recs.get(i.id);
   const pic = i.photo && photoParts(i);
-  let to = getList(i.list) ? i.list : null, once = i.once || 0;
+  const from = getList(i.list) ? i.list : null, gone = away(i) || pastExtra(i);
+  let to = from, once = i.once || 0, until = gone ? '' : i.until || '', set = false;
   const text = el('input', { value: i.text, enterKeyHint: 'done' });
-  const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' });
+  const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' }), lives = el('div', { class: 'pick' }), stay = el('div', { class: 'f' }, 'How long it stays', lives);
   const b = (label, on, fn) => el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { fn(); draw(); } }, label);
   const draw = () => {
     const l = getList(to);
-    pick.replaceChildren(b('Inbox', !to, () => to = null), ...lists().map(x => b(x.name, to === x.id, () => to = x.id)));
+    /* A note for today that is filed under a list is worth keeping, unless a day was picked here. */
+    const move = id => () => { to = id; if (!set) until = to === from && !gone ? i.until || '' : ''; };
+    pick.replaceChildren(b('Inbox', !to, move(null)), ...lists().map(x => b(x.name, to === x.id, move(x.id))));
+    stay.hidden = !canExpire(l);
+    const last = v => { until = v; set = true; };
+    lives.replaceChildren(...LIVES().map(([t, d]) => b(t, until === d, () => last(d))), dateButton(until, '', v => { last(v); draw(); }));
     often.hidden = !l || l.type !== 'kit';
     if (!often.hidden) often.replaceChildren(b('Every time', !once, () => once = 0), b(l.run ? 'Just this time' : 'Next time only', !!once, () => once = l.run || 'next'));
   };
   draw();
   const store = more => {
-    const l = getList(to), moved = to !== (getList(i.list) ? i.list : null);
-    commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, ...(moved ? { done: 0 } : {}), ...more }]);
-    sheet.close();
+    const l = getList(to), moved = to !== from;
+    const undo = commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, until: canExpire(l) ? until : '', ...(moved || gone ? { done: 0, archived: 0 } : {}), ...more }]);
+    sheet.close(); if (gone) toast(say(recs.get(i.id)) + ' is back in ' + (l ? l.name : 'Inbox'), [['Undo', undo]]);
   };
   openSheet(el('form', { onsubmit: e => { e.preventDefault(); store(); } },
-    pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, el('div', { class: 'f' }, 'List', pick, often),
-    el('div', { class: 'acts' }, el('button', { class: 'btn main' }, 'Save'),
-      el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
-      el('button', { type: 'button', class: 'btn bad end', onclick: () => { sheet.close(); toast(say(i) + ' deleted', [['Undo', commit([{ ...recs.get(i.id), deleted: true }])]]); } }, 'Delete'))));
+    pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, el('div', { class: 'f' }, 'List', pick, often), stay,
+    el('div', { class: 'acts' }, el('button', { class: 'btn main' }, gone ? 'Restore' : 'Save'),
+      !gone && el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
+      !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, 'Archive'))));
 }
 
 function editList(l) {
@@ -630,11 +697,11 @@ function editList(l) {
     commit([r]); sheet.close(); if (!l) location.hash = '#/l/' + r.id;
   } }, el('h3', {}, l ? 'Edit list' : 'New list'), el('label', { class: 'f' }, 'Name', name), types, when,
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, l ? 'Save' : 'Create list'),
-      l && el('button', { type: 'button', class: 'btn bad end', onclick: () => {
-        sheet.close();
-        const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, deleted: true })));
-        location.hash = '#/'; toast(l.name + ' deleted', [['Undo', undo]]);
-      } }, 'Delete list'))));
+      l && el('button', { type: 'button', class: 'btn end', onclick: () => {
+        sheet.close(); const archived = Date.now();   // the same on all of them, so they come back together
+        const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, archived })));
+        location.hash = '#/'; toast(l.name + ' archived', [['Undo', undo]]);
+      } }, 'Archive list'))));
 }
 
 /* ---------- sync ---------- */
@@ -713,14 +780,54 @@ async function nameLinks() {
 let soonTimer;
 const soon = () => { touched = Date.now(); clearTimeout(soonTimer); soonTimer = setTimeout(sync, 400); };
 (function poll() { timer = setTimeout(() => { if (!document.hidden) sync(); poll(); }, Date.now() - touched < 120000 ? 5000 : 20000); })();
-document.addEventListener('visibilitychange', () => { touched = Date.now(); sync(); });
+const newDay = () => { if (drawn && drawn !== dayNow()) { index = null; render(); } };
+setInterval(newDay, 20000);
+document.addEventListener('visibilitychange', () => { newDay(); touched = Date.now(); sync(); });
 addEventListener('online', sync); addEventListener('focus', sync);
+
+/* ---------- archive: everything checked off, expired or put away. Only here, never in the box's results ---------- */
+let dig = '', digAll = false, fillArchive = () => {};
+const withList = l => [...recs.values()].filter(i => i.kind === 'item' && !i.deleted && i.list === l.id && i.archived === l.archived);
+function bringBack(r) {
+  const l = r.kind === 'item' ? getList(r.list) : null;
+  const undo = commit(r.kind === 'list' ? [r, ...withList(r)].map(x => ({ ...x, archived: 0 }))
+    : [{ ...r, list: l ? l.id : null, archived: 0, done: 0, until: '', once: r.once && l ? l.run || 'next' : 0 }]);
+  toast(r.kind === 'list' ? r.name + ' is back' : say(r) + ' is back in ' + (l ? l.name : 'Inbox'), [['Undo', undo]]);
+}
+function oldList(l) {
+  const items = withList(l);
+  openSheet(el('h3', {}, l.name), items.length ? el('div', { class: 'rows' }, items.map(i => el('div', { class: 'row' }, el('div', { class: 'go pad' }, el('span', {}, pretty(i, true)))))) : el('p', { class: 'hint' }, 'Nothing was on it.'),
+    el('div', { class: 'acts after' }, el('button', { type: 'button', class: 'btn main', onclick: () => { sheet.close(); bringBack(l); } }, 'Restore'), el('button', { type: 'button', class: 'btn', onclick: () => sheet.close() }, 'Close')));
+}
+function drawArchive() {
+  dig = ''; digAll = false;
+  const box = el('input', { type: 'search', class: 'dig', placeholder: 'Find in the archive', 'aria-label': 'Find in the archive', autocomplete: 'off', oninput: () => { dig = box.value; digAll = false; fillArchive(); } }), list = el('div');
+  fillArchive = () => {
+    const toks = words(dig), nameOfList = r => { const l = r.kind === 'item' && r.list && recs.get(r.list); return l ? l.name : ''; };
+    const found = grouped().archive.filter(({ r }) => {
+      if (toks.length) return r.kind === 'list' ? toks.every(t => has(norm(r.name), t)) : fits(r, norm(nameOfList(r)), toks);
+      const l = r.kind === 'item' && r.archived && recs.get(r.list);
+      return !(l && !l.deleted && l.archived === r.archived);   // shown as one row, the list
+    });
+    const show = digAll ? found : found.slice(0, 100);
+    list.replaceChildren(...(found.length ? [el('div', { class: 'rows' }, show.map(({ r, at, why, day }) => {
+      const when = day ? asDate(day) : new Date(at), year = when.getFullYear() === new Date().getFullYear() ? '' : ', ' + when.getFullYear();
+      return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go', onclick: () => r.kind === 'list' ? oldList(r) : editItem(r), 'data-k': 'a' + r.id },
+        el('span', {}, r.kind === 'list' ? r.name : pretty(r), el('small', {}, [r.kind === 'list' ? 'List' : nameOfList(r), why + ' ' + dateWords(when) + year].filter(Boolean).join(' · ')))),
+      r.thumb && el('img', { class: 'thumb', src: r.thumb, alt: '' }),
+      el('button', { type: 'button', class: 'btn small', 'aria-label': 'Restore ' + (r.kind === 'list' ? r.name : say(r)), onclick: () => bringBack(r) }, 'Restore'));
+    })), found.length > show.length && el('button', { type: 'button', class: 'btn wide', onclick: () => { digAll = true; fillArchive(); } }, 'Show all ' + found.length)].filter(Boolean)
+      : [el('p', { class: 'hint' }, toks.length ? 'Nothing in the archive matches that.' : 'Nothing here yet. Notes you check off, archive or let expire are kept here.')]));
+  };
+  $('main').replaceChildren(box, list);
+}
 
 /* ---------- settings ---------- */
 const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Mac/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows PC' : 'Computer'; };
 
 function drawSettings(code = '') {
   const paired = meta.token && state !== 'unpaired', main = $('main'), out = [];
+  out.push(el('section', {}, el('h2', {}, 'Archive'), el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, 'Open archive')));
   if (!paired) {
     const c = el('input', { value: code, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, required: true }), n = el('input', { value: deviceName() }), err = el('p', { class: 'hint err', role: 'alert' });
     out.push(el('section', {}, el('h2', {}, 'Pair this device'), el('p', { class: 'hint' }, 'For your first device, use the setup code from config.php. After that, get a code from a device that’s already paired.'),
@@ -829,7 +936,7 @@ $('box').addEventListener('paste', e => {
 });
 /* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it. */
 document.addEventListener('keydown', e => {
-  if (sheet.open || view.name === 'settings' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (sheet.open || aside() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   const box = $('box'), at = document.activeElement;
   if (e.key === 'Escape' && box.value) { box.value = ''; typed(); box.focus(); }
   else if (finding && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {

@@ -80,11 +80,11 @@ with sync_playwright() as p:
     A.fill('dialog input[type=date]',d); A.click('text="Save"'); A.wait_for_timeout(80); ck('date','In 12 days' in main(A)); A.click('[aria-label=Back]'); A.wait_for_timeout(50); ck('coming up','In 12 days, 2 ideas' in main(A))
     A.wait_for_timeout(4500)
     A.click('text="New list"'); A.keyboard.press('Escape')
-    A.click('[aria-label="Edit Call the dentist"]'); A.click('text="Delete"'); A.wait_for_timeout(60); ck('deleted','dentist' not in main(A)); A.click('text="Undo"'); A.wait_for_timeout(60); ck('undo','dentist' in main(A))
+    A.click('[aria-label="Edit Call the dentist"]'); A.click('dialog >> text="Archive"'); A.wait_for_timeout(60); ck('archived','dentist' not in main(A)); A.click('text="Undo"'); A.wait_for_timeout(60); ck('undo','dentist' in main(A))
     # export/import
     A.goto(U+'#/settings')
     with A.expect_download() as dl: A.click('text="Export"')
-    dl.value.save_as(T+'/x.json'); A.goto(U+'#/'); A.click('[aria-label="Edit Call the dentist"]'); A.click('text="Delete"'); A.goto(U+'#/settings'); A.set_input_files('input[type=file]',T+'/x.json'); A.wait_for_timeout(200); A.goto(U+'#/'); A.wait_for_timeout(60); ck('import','dentist' in main(A))
+    dl.value.save_as(T+'/x.json'); A.goto(U+'#/'); A.click('[aria-label="Edit Call the dentist"]'); A.click('dialog >> text="Archive"'); A.goto(U+'#/settings'); A.set_input_files('input[type=file]',T+'/x.json'); A.wait_for_timeout(200); A.goto(U+'#/'); A.wait_for_timeout(60); ck('import','dentist' in main(A))
     # photos: drawn here with a note in it, then marked as lying on its side like a phone camera does
     A.goto(U+'#/'); A.wait_for_timeout(60)
     jpg=bytes(A.evaluate("""async()=>{const c=document.createElement('canvas');c.width=4000;c.height=3000;const x=c.getContext('2d');x.fillStyle='#eee';x.fillRect(0,0,4000,3000);x.fillStyle='#c00';x.fillRect(0,0,2000,3000);x.fillStyle='#111';x.font='200px sans-serif';for(let i=0;i<12;i++)x.fillText('Wifi password: tulip-'+i,200,250+i*220);
@@ -180,6 +180,39 @@ with sync_playwright() as p:
     A.click('[aria-label=Back]'); A.wait_for_timeout(60); A.evaluate('document.activeElement.blur()'); A.keyboard.type('dentist'); ck('typing anywhere finds',A.locator('#main .row').count()==1)
     A.keyboard.press('Escape'); ck('escape clears',A.input_value('#box')=='' and 'New list' in main(A))
     A.keyboard.type('dentist bill'); A.keyboard.press('Enter'); A.wait_for_timeout(60); ck('enter always saves','dentist bill' in main(A) and 'Lists' in main(A))
+    # how long notes stay: its own device, with a clock that can be moved
+    cc=b.new_context(**ph,timezone_id='America/New_York'); C=cc.new_page(); C.on('pageerror',lambda e:errs.append(str(e))); C.clock.install(time='2027-03-02T15:00:00-05:00'); C.goto(U); C.wait_for_selector('.rows')
+    tag=lambda t:C.locator('.row:has-text("%s") .until'%t).inner_text() if C.locator('.row:has-text("%s") .until'%t).count() else ''
+    shot=lambda n:os.environ.get('SHOTS') and C.screenshot(path=os.environ['SHOTS']+'/'+n+'.png')
+    def put(t,*picks):
+        C.fill('#box',t)
+        if picks:
+            C.click('.chip.life'); shot('choices'); ck('choices fit',C.evaluate('chips.scrollWidth<=chips.clientWidth'))
+            for x in picks: C.click('.chip:text-is("%s")'%x)
+        C.press('#box','Enter'); C.wait_for_timeout(30)
+    ck('no extra chip until typing',C.locator('.chip.life').count()==0)
+    C.fill('#box','Call the vet'); shot('typing'); put('Call the vet'); ck('today unless changed',tag('Call the vet')=='Today' and 'for today' in C.inner_text('#toast'))
+    put('Gate code 4417'); C.click('#toast >> text="Keep"'); ck('kept from the toast',tag('Gate code')=='' and 'Gate code' in main(C))
+    put('Water the plants','3 days'); ck('a few days',tag('Water the plants')=='Fri'); put('Shoe size 43','Keep'); ck('kept from the chip',tag('Shoe size')==''); put('Next one'); ck('choice is for one note',tag('Next one')=='Today')
+    C.fill('#box','Return the jacket'); C.click('.chip.life'); C.fill('.chip.date input','2027-04-10'); ck('date on the chip',C.inner_text('.chip.life')=='Apr 10'); C.press('#box','Enter'); C.wait_for_timeout(30); ck('chosen date',tag('Return the jacket')=='Apr 10')
+    C.click('[role=checkbox]:has-text("Next one")'); put('gift ann: scarf'); C.click('.row .go:has-text("Gifts for Ann")'); C.wait_for_timeout(30); ck('ideas stay',tag('scarf')=='' and 'scarf' in main(C)); C.click('[aria-label=Back]'); C.wait_for_timeout(30)
+    put('Lunch idea for ann'); C.click('[aria-label="Edit Lunch idea for ann"]'); C.click('dialog button:text-is("Gifts for Ann")'); C.click('text="Save"'); C.wait_for_timeout(30)
+    ck('filed notes stay',C.evaluate("[...recs.values()].find(r=>r.text==='Lunch idea for ann').until")=='')
+    C.click('[aria-label="Edit Water the plants"]'); C.wait_for_timeout(50); shot('edit'); ck('edit sheet fits',C.evaluate("sheet.scrollWidth<=sheet.clientWidth")); C.keyboard.press('Escape'); C.clock.run_for(8000); shot('home')
+    top=main(C); ck('dated notes first',top.index('Return the jacket')<top.index('Gate code'))
+    n=C.evaluate('recs.size')
+    C.clock.pause_at('2027-03-03T03:30:00-05:00'); C.clock.run_for(25000); ck('still there late at night',tag('Call the vet')=='Today')
+    C.clock.run_for(40*60000); ck('gone in the morning','Call the vet' not in main(C) and 'Water the plants' in main(C) and 'Gate code' in main(C))
+    C.fill('#box','vet'); ck('not in results',C.locator('h2:text-is("Found")').count()==0); C.press('#box','Escape')
+    C.clock.run_for(3*86400000); ck('few days over','Water the plants' not in main(C) and 'jacket' in main(C))
+    C.click('.row .go:has-text("Gifts for Ann")'); C.click('[aria-label="Edit list"]'); C.click('text="Archive list"'); C.wait_for_timeout(30); ck('list put away','Gifts for Ann' not in main(C) and 'scarf' not in main(C))
+    C.click('[aria-label=Settings]'); C.click('text="Open archive"'); C.wait_for_timeout(50); t=main(C); C.clock.run_for(8000); shot('archive')
+    ck('all in the archive',all(x in t for x in('Call the vet','Water the plants','Next one','Gifts for Ann')) and 'Expired Tue, Mar 2' in t and 'Done Tue, Mar 2' in t and 'scarf' not in t)
+    C.fill('.dig','scarf'); ck('digs inside lists',C.locator('#main .row').count()==1); C.fill('.dig','')
+    C.click('[aria-label="Restore Gifts for Ann"]'); C.click('[aria-label="Restore Call the vet"]'); C.click('.row .go:has-text("Water the plants")'); C.wait_for_timeout(50); C.click('dialog >> text="Restore"'); C.wait_for_timeout(30)
+    ck('restored ones leave the archive',C.locator('#main .row').count()==1); C.click('[aria-label=Back]'); C.click('[aria-label=Back]'); C.wait_for_timeout(50)
+    ck('back to stay',tag('Call the vet')=='' and all(x in main(C) for x in('Call the vet','Water the plants','Gifts for Ann')))
+    ck('nothing deleted',C.evaluate('recs.size')==n and not C.evaluate('[...recs.values()].some(r=>r.deleted)'))
     errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))

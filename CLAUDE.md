@@ -11,9 +11,11 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 
 ## How it works
 - `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
-- Records are `list` (type `kit`, `stash` or `restock`) or `item`. Deletes set `deleted: true` so they sync.
+- Records are `list` (type `kit`, `stash` or `restock`) or `item`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add sets `deleted: true`, so it syncs.
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
+- `item.until` is the last day a note shows (`''` or missing: it stays). Expiry is never written, `away()` works it out from the local day, which turns over at 4 AM. New Inbox notes get today; ideas, photos and Shortcut notes stay. Only the Inbox and `stash` lists expire (`canExpire()`).
+- `grouped()` splits records into the everyday lists and `archive`. The archive only shows at `#/archive`, never in the box's results.
 - The one box saves and finds: `matches()` shows results while typing, and Enter always saves.
 - Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - Photos: an item with `photo` (its size), `thumb` (a small data URL) and `words` (the text in it). The JPEG is in its own IndexedDB, `fergit-photos`, and on the server as `data/photo-<id>.jpg`. `movePhotos()` sends and fetches them after a sync.
