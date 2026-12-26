@@ -18,7 +18,7 @@ const svg = d => {
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', d); s.append(p); return s;
 };
-const I = { back: 'M15 5l-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01', tick: 'M5 12.5l4.5 4.5L19 7.5',
+const I = { back: 'M15 5l-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01', tick: 'M5 12.5l4.5 4.5L19 7.5', into: 'M9 5l7 7-7 7',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4' };
 const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
@@ -150,7 +150,7 @@ async function addPhotos(files) {
   }
   if (!out.length) { if (!$('box').value) $('box').value = text; typed(); return toast(wrong); }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
-  const undo = commit(r.make ? [l, ...out] : out);
+  const undo = commit([...(r.make ? [l] : []), ...ticked(l, out)]);
   toast(wrong || (out.length > 1 ? out.length + ' photos' : r.body ? say(out[0]) : 'Photo') + ' added to ' + (l ? l.name : 'Inbox') + (once.once === 'next' ? ' for next time' : stays(once.until)), [['Undo', undo]]);
 }
 /* The full picture, from this device or else from the server. */
@@ -260,15 +260,20 @@ const pastExtra = i => { const l = getList(i.list); return l && l.type === 'kit'
 
 /* ---------- lists and items ---------- */
 const TYPES = {
+  restock: ['Shopping', 'Things you buy again, the most often checked first.'],
   kit: ['Checklist', 'The same things each time. Starts fresh every use.'],
   stash: ['Ideas', 'Saved for a person, event or someday.'],
-  restock: ['Restock', 'Things you buy again. Checked items wait to come back.'],
 };
 function grouped() {
   if (index) return index;
-  const all = [], items = new Map(), archive = [];
+  const all = [], items = new Map(), archive = [], tally = new Map();
   for (const r of recs.values()) {
-    if (r.deleted) continue;
+    if (r.deleted || r.kind === 'group') continue;
+    if (r.kind === 'check') {
+      const t = tally.get(r.item);
+      if (!t) tally.set(r.item, { n: 1, last: r }); else { t.n++; if (r.at > t.last.at) t.last = r; }
+      continue;
+    }
     const gone = away(r), old = gone || (r.kind === 'item' && pastExtra(r));
     if (old) archive.push({ r, ...old });
     if (!gone) all.push(r);
@@ -279,10 +284,15 @@ function grouped() {
     items.has(id) ? items.get(id).push(i) : items.set(id, [i]);
   }
   for (const group of items.values()) group.sort((a, b) => a.order - b.order);
-  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items, archive: archive.sort((a, b) => b.at - a.at) };
+  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items, tally, archive: archive.sort((a, b) => b.at - a.at) };
 }
 const lists = () => [...grouped().lists];
 const getList = id => { const l = id && recs.get(id); return l && !l.deleted && !l.archived ? l : null; };
+/* A category exists while a list is in it, so there is never an empty one to tidy up. */
+const groupOf = l => { const g = l && l.group && recs.get(l.group); return g && !g.deleted ? g : null; };
+const groups = () => [...new Set(lists().map(groupOf).filter(Boolean))].sort((a, b) => a.created - b.created);
+const inGroup = g => lists().filter(l => groupOf(l) === g);
+const upFrom = l => groupOf(l) ? '#/g/' + l.group : '#/';
 const itemsOf = id => [...(grouped().items.get(id) || [])];
 const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
 const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
@@ -298,6 +308,24 @@ const newItem = (list, text, more) => {
   return { id: uid(), kind: 'item', list, text, created: Date.now(), order: lastOrder, done: 0, ...more };
 };
 const newList = (type, name, more) => ({ id: uid(), kind: 'list', type, name, created: Date.now(), run: 0, ...more });
+
+/* ---------- check-offs: each one is its own record, so two devices never overwrite each other's count ----------
+   On a shopping list 'at' is when it was ticked as needed and 'got' when it was bought. Older ones are only in item.bought. */
+const check = (i, more) => ({ id: uid(), kind: 'check', item: i.id, list: i.list, at: Date.now(), got: 0, ...more });
+const lastCheck = i => (grouped().tally.get(i.id) || {}).last;
+const times = i => (i.bought || []).length + (grouped().tally.get(i.id) || { n: 0 }).n;
+const lastTime = i => Math.max(0, (i.bought || []).at(-1) || 0, (lastCheck(i) || { at: 0 }).at);
+/* Anything newly put on a shopping list is needed, so it counts as ticked. */
+const ticked = (l, items) => l && l.type === 'restock' ? items.flatMap(i => [i, check(i)]) : items;
+const dayStart = () => +asDate(dayNow()) + 4 * 36e5;
+/* The order is worked out when a list is opened and then holds still, so rows don't move under a tapping finger. */
+let ranked = null;
+function byTimes(l) {
+  const items = itemsOf(l.id);
+  if (!ranked || ranked.id !== l.id) ranked = { id: l.id, at: new Map([...items].sort((a, b) => times(b) - times(a) || lastTime(b) - lastTime(a) || a.order - b.order).map((i, n) => [i.id, n])) };
+  const at = i => ranked.at.get(i.id) ?? -1;
+  return items.sort((a, b) => at(a) - at(b) || b.created - a.created || b.order - a.order);
+}
 
 /* Same ids on every device, dated 1, so a synced copy always wins over a fresh one. */
 function seed() {
@@ -357,7 +385,8 @@ const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).joi
 const onceFor = l => l && l.type === 'kit' && !(view.id === l.id && (kitMode || (l.run ? 'once' : 'always')) === 'always') ? { once: l.run || 'next' } : {};
 const shared = {};      // titles that came along with a shared address
 const stays = until => !until ? '' : until === dayPlus(0) ? ' for today' : ' until ' + dateWords(asDate(until));
-function capture(text, force) {
+/* 'pick' is an existing item tapped while typing: it takes the place of the last thing typed. */
+function capture(text, force, pick) {
   if (!text.trim()) return;
   $('box').value = '';
   let r = force ? { list: force, body: (x => x.list === force ? x.body : text.trim())(resolve(text)) } : resolve(text);
@@ -367,12 +396,14 @@ function capture(text, force) {
   const until = untilFor(l), chosen = life || '';
   const isStash = l && l.type === 'stash';
   const parts = isStash ? [r.body] : split(r.body);
+  if (pick) { parts.splice(-1, 1, pick.text); r.body = parts.join(', '); }
   let already = 0; const kept = [];
   for (const t of parts) {
     const mine = l ? itemsOf(l.id) : [];
     if (l && l.type === 'restock') {
-      const same = mine.find(i => norm(i.text) === norm(t));
-      if (same) { if (same.done) out.push({ ...same, done: 0 }); else already++; continue; }
+      /* Something archived from this list comes back with its history instead of starting again from nothing. */
+      const same = mine.find(i => itemKey(i) === norm(t)) || [...recs.values()].find(i => i.kind === 'item' && i.list === l.id && i.archived && !i.deleted && itemKey(i) === norm(t));
+      if (same) { if (same.done || same.archived) out.push({ ...same, done: 0, archived: 0 }); else already++; continue; }
       if (kept.includes(norm(t))) continue;
     }
     if (l && l.type === 'kit' && kitItems(l).some(i => norm(i.text) === norm(t))) { already++; continue; }
@@ -380,18 +411,19 @@ function capture(text, force) {
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
     if (url) more.names = { [url]: shared[url] };
+    if (pick && pick.names && t === pick.text) more.names = pick.names;
     out.push(newItem(l ? l.id : null, t, more));
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const where = l ? l.name : 'Inbox';
   if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
-  const undo = commit(out);
+  const undo = commit([...out.filter(o => o.kind === 'list'), ...ticked(l, out.filter(o => o.kind === 'item'))]);
   const items = out.filter(o => o.kind === 'item');
   const acts = [['Undo', undo]];
   let msg = (items.length > 1 ? items.length + ' things added to ' : say(items[0]) + ' added to ') + where;
   if (l && l.type === 'kit' && !l.run && items.some(i => i.once)) msg += ' for next time';
   else if (items.length) msg += stays(items[0].until);
-  if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit([newItem(l ? l.id : null, r.body, { until, ...(items[0].once ? { once: items[0].once } : {}) })]); }]);
+  if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit(ticked(l, [newItem(l ? l.id : null, r.body, { until, ...(items[0].once ? { once: items[0].once } : {}) })])); }]);
   else if (r.prefix) acts.unshift(['New list “' + r.prefix + '”', () => { undo(); const n = newList('stash', r.prefix); commit([n, newItem(n.id, r.rest, { until: chosen })]); }]);
   else if (l && l.type === 'kit' && items[0].once) {
     const past = itemsOf(l.id).filter(i => i.once && i.once !== items[0].once && norm(i.text) === norm(items[0].text));
@@ -402,13 +434,20 @@ function capture(text, force) {
 
 /* ---------- checking things off ---------- */
 function toggle(i) {
-  const l = getList(i.list);
-  if (l && l.type === 'kit') { commit([{ ...i, done: i.done === l.run ? 0 : l.run }]); return; }
-  const next = { ...i, done: i.done ? 0 : Date.now() };
-  if (!i.done && l && l.type === 'restock') next.bought = [...(i.bought || []), Date.now()].slice(-20);
-  const undo = commit([next]);
-  if (next.done) toast(say(i) + (l && l.type === 'restock' ? ' put away until next time' : ' done'), [['Undo', undo]]);
+  const l = getList(i.list), now = Date.now(), last = lastCheck(i);
+  if (l && l.type === 'kit') {
+    if (i.done !== l.run) commit([{ ...i, done: l.run }, check(i, { at: now, got: now })]);
+    else commit([{ ...i, done: 0 }, ...(last && last.at >= l.run ? [{ ...last, deleted: true }] : [])]);
+    return;
+  }
+  /* Tapping again takes it back, so shopping lists need no message. */
+  if (l && l.type === 'restock') { commit(view.shop ? gotIt(i, now) : needIt(i, now)); return; }
+  const undo = commit([{ ...i, done: i.done ? 0 : now }]);
+  if (!i.done) toast(say(i) + ' done', [['Undo', undo]]);
 }
+/* Unticking on the same day was a slip and doesn't count. Later than that, it was really needed once. */
+const needIt = (i, now) => { const last = lastCheck(i); return i.done ? [{ ...i, done: 0 }, check(i, { at: now })] : [{ ...i, done: now }, ...(last && !last.got && last.at >= dayStart() ? [{ ...last, deleted: true }] : [])]; };
+const gotIt = (i, now) => { const last = lastCheck(i); return i.done ? [{ ...i, done: 0 }, ...(last && last.got ? [{ ...last, got: 0 }] : [])] : [{ ...i, done: now }, last && !last.got ? { ...last, got: now } : check(i, { got: now })]; };
 function startKit(l) {
   const run = Date.now();
   commit([{ ...l, run }, ...itemsOf(l.id).filter(i => i.once === 'next').map(i => ({ ...i, once: run }))]);
@@ -429,7 +468,7 @@ const fits = (i, name, toks) => { const mine = toks.filter(t => has(findKey(i), 
 function matches(text) {
   const toks = words(text), all = lists();
   if (toks.join('').length < 2) return [];
-  const found = all.filter(l => toks.every(t => has(norm(l.name), t)));
+  const found = [...groups(), ...all].filter(l => toks.every(t => has(norm(l.name), t)));
   for (const l of [null, ...all]) {
     const name = l ? norm(l.name) : '', items = !l ? itemsOf(null) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
     for (const i of items) if (fits(i, name, toks)) found.push(i);
@@ -437,22 +476,50 @@ function matches(text) {
   const put = r => r.kind === 'item' && r.done ? 1 : 0;
   return found.sort((a, b) => put(a) - put(b)).slice(0, 12);
 }
+/* While adding to a list: things already on any list, to add with a tap. What is open on this list is left to Found. */
+function options(text) {
+  if (!text.trim()) return null;
+  const r = resolve(text), l = r.list;
+  if (!l || (r.body === text.trim() && l.id !== view.id && l.id !== target)) return null;
+  const toks = words(l.type === 'stash' ? r.body : split(r.body).pop() || ''), by = new Map();
+  if (!toks.length) return null;
+  const here = new Set((l.type === 'restock' ? openItems(l) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id)).map(itemKey));
+  for (const x of lists()) for (const i of x.type === 'kit' ? kitItems(x) : itemsOf(x.id)) {
+    const k = itemKey(i);
+    if (i.photo || here.has(k) || !toks.every(t => has(findKey(i), t))) continue;
+    const o = by.get(k) || { i, n: 0, on: [], key: k };
+    o.n += times(i); if (!o.on.includes(x.name)) o.on.push(x.name); by.set(k, o);
+  }
+  const starts = o => o.key.startsWith(toks.join(' ')) ? 1 : 0;
+  const all = [...by.values()].sort((a, b) => starts(b) - starts(a) || b.n - a.n || a.key.length - b.key.length).slice(0, 8);
+  return all.length ? { l, all } : null;
+}
+const optionRow = (l, o) => el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', 'data-k': 'o' + o.i.id,
+  onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); },
+  onclick: () => { capture($('box').value, l, o.i); $('box').focus(); } }, el('span', {}, pretty(o.i), el('small', {}, o.on.join(', ')))));
+function results() {
+  const text = $('box').value, add = options(text), keys = new Set(add ? add.all.map(o => o.key) : []);
+  const found = matches(text).filter(r => r.kind !== 'item' || !keys.has(itemKey(r)));
+  return [add && block('Add to ' + add.l.name, add.all.map(o => optionRow(add.l, o))), found.length > 0 && block('Found', found.map(matchRow))].filter(Boolean);
+}
 function openMatch(r) {
   $('box').value = '';
+  if (r.kind === 'group') { if (view.group === r.id) route(); else location.hash = '#/g/' + r.id; return; }
   const id = r.kind === 'list' ? r.id : getList(r.list) ? r.list : null;
   if (!id) { render(); return editItem(r); }
   reveal = r.kind === 'item' ? r : null;
-  if (view.id === id) route(); else location.hash = '#/l/' + id;
+  if (location.hash === '#/l/' + id) route(); else location.hash = '#/l/' + id;
 }
 const matchRow = r => {
+  if (r.kind === 'group') return groupRow(r);
   const l = r.kind === 'list' ? r : getList(r.list);
   return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
     el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))),
     r.thumb && el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(r), onclick: () => editItem(r) }, el('img', { src: r.thumb, alt: '' })));
 };
 function typed() {
-  const main = $('main'), found = matches($('box').value);
-  if (found.length) { main.replaceChildren(block('Found', found.map(matchRow))); main.scrollTop = 0; finding = true; }
+  const main = $('main'), found = results();
+  if (found.length) { main.replaceChildren(...found); main.scrollTop = 0; finding = true; }
   else if (finding) return render();
   drawChips();
 }
@@ -464,15 +531,15 @@ const btnIcon = (d, label, fn, k) => el('button', { type: 'button', class: 'icon
 
 function itemRow(i, l, opts = {}) {
   const type = l ? l.type : 'inbox';
-  const on = type === 'kit' ? !!l.run && i.done === l.run : !!i.done;
+  const on = type === 'kit' ? !!l.run && i.done === l.run : type === 'restock' && !opts.shop ? !i.done : !!i.done;
   const idle = type === 'kit' && !l.run;
-  const asleep = type === 'restock' && i.done;
+  const struck = on && !(type === 'restock' && !opts.shop);   // ticked as needed is not crossed out
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
   const linked = urlsIn(i.text).length > 0, k = 't' + i.id;
-  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) && el('span', { class: 'until' }, untilWords(i.until));
+  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) ? el('span', { class: 'until' }, untilWords(i.until)) : opts.n ? el('span', { class: 'until' }, opts.n + '×') : null;
   const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
   const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
-  return el('div', { class: `row ${type}${on && !asleep ? ' on' : ''}${asleep ? ' asleep' : ''}` },
+  return el('div', { class: `row ${type}${struck ? ' on' : on ? ' want' : ''}` },
     /* A link can't sit inside a button, so here the row is a plain box: the link opens, the rest checks it off. */
     linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label, last)
       : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label, last)
@@ -482,6 +549,17 @@ function itemRow(i, l, opts = {}) {
 }
 const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
 const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
+
+const listRow = l => el('div', { class: 'row' },
+  el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
+    el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
+  l.type === 'kit' && !l.run && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'));
+/* The number is what there is to get in all its shopping lists. */
+const groupRow = g => el('div', { class: 'row' },
+  el('button', { type: 'button', class: 'go', onclick: () => openMatch(g), 'data-k': 'g' + g.id }, el('span', {}, g.name),
+    el('span', { class: 'count' }, inGroup(g).filter(l => l.type === 'restock').reduce((n, l) => n + openItems(l).length, 0) || '', svg(I.into))));
+const drawGroup = g => [inGroup(g).length > 0 && block('', inGroup(g).map(listRow)),
+  el('button', { type: 'button', class: 'btn wide', onclick: () => editList(null, g) }, 'New list')].filter(Boolean);
 
 function drawHome() {
   const out = [], all = lists();
@@ -494,16 +572,13 @@ function drawHome() {
         : el('button', { type: 'button', class: 'btn main wide', onclick: () => finishKit(l) }, 'Finish')));
   }
   /* Notes with a last day come first, so the ones that stay can pile up without burying them. */
-  const inbox = itemsOf(null), groups = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
-  if (groups.length) out.push(el('section', {}, el('h2', {}, 'Inbox'), groups.map(g => el('div', { class: 'rows' }, g.map(i => itemRow(i, null))))));
+  const inbox = itemsOf(null), stacks = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
+  if (stacks.length) out.push(el('section', {}, el('h2', {}, 'Inbox'), stacks.map(g => el('div', { class: 'rows' }, g.map(i => itemRow(i, null))))));
   const soonLists = all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0 && d.days <= 28).sort((a, b) => a[1].days - b[1].days);
   if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row' },
     el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
       el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
-  out.push(block('Lists', all.filter(l => !(l.type === 'kit' && l.run)).map(l => el('div', { class: 'row' },
-    el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
-      el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
-    l.type === 'kit' && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'))),
+  out.push(block('Lists', [...groups().map(groupRow), ...all.filter(l => !groupOf(l) && !(l.type === 'kit' && l.run)).map(listRow)],
   el('button', { type: 'button', onclick: () => editList(null) }, 'New list')));
   return out;
 }
@@ -522,24 +597,34 @@ function drawList(l) {
     }
     return out;
   }
+  if (l.type === 'restock') {
+    const all = byTimes(l), need = all.filter(i => !i.done);
+    if (!view.shop) return [all.length ? block('', all.map(i => itemRow(i, l, { n: times(i) }))) : el('p', { class: 'hint' }, 'Add what you buy here, with commas between.')];
+    /* What was got today stays in its place, crossed out, so a slip is easy to take back. */
+    const show = all.filter(i => { const last = lastCheck(i); return !i.done || (last && last.got === i.done && i.done >= dayStart()); });
+    if (show.length) out.push(block('', show.map(i => itemRow(i, l, { shop: true }))));
+    if (need.length) out.push(el('button', { type: 'button', class: 'btn wide', onclick: () => { const now = Date.now(), undo = commit(need.flatMap(i => gotIt(recs.get(i.id), now))); toast('Got everything on ' + l.name, [['Undo', undo]]); } }, 'Got everything'));
+    else out.push(el('p', { class: 'hint' }, show.length ? 'That’s everything.' : 'Nothing to get. Tick what you need under All items.'));
+    return out;
+  }
   const d = nextDate(l);
   if (d) out.push(el('h2', {}, dateWords(d.when), el('span', { class: 'note' }, dayWords(d.days))));
   const need = mine.filter(i => !i.done), put = mine.filter(i => i.done).sort((a, b) => b.done - a.done);
   if (need.length) out.push(block('', need.map(i => itemRow(i, l))));
-  else out.push(el('p', { class: 'hint' }, l.type === 'restock' ? (put.length ? 'Nothing needed. Tap something below to bring it back.' : 'Add what you need. Checked items wait here for next time.') : 'Nothing saved yet.'));
-  if (put.length && l.type === 'restock') out.push(block('Not needed now', put.map(i => itemRow(i, l))));
-  else if (put.length) out.push(el('details', { open: openDone, ontoggle: e => openDone = e.target.open }, el('summary', {}, 'Done (' + put.length + ')'), el('div', { class: 'rows' }, put.map(i => itemRow(i, l)))));
+  else out.push(el('p', { class: 'hint' }, 'Nothing saved yet.'));
+  if (put.length) out.push(el('details', { open: openDone, ontoggle: e => openDone = e.target.open }, el('summary', {}, 'Done (' + put.length + ')'), el('div', { class: 'rows' }, put.map(i => itemRow(i, l)))));
   return out;
 }
 let openDone = false;
 
 function drawTop() {
-  const top = $('top'), l = getList(view.id);
+  const top = $('top'), l = getList(view.id), g = recs.get(view.group);
   top.className = view.name === 'home' ? '' : 'sub';
-  const back = btnIcon(I.back, 'Back', () => location.hash = '#/');
+  const back = btnIcon(I.back, 'Back', () => location.hash = upFrom(l));
   if (view.name === 'home') top.replaceChildren(el('h1', {}, 'Fergit'), syncBadge() || '', btnIcon(I.gear, 'Settings', () => location.hash = '#/settings'));
   else if (view.name === 'archive') top.replaceChildren(btnIcon(I.back, 'Back', () => location.hash = '#/settings'), el('h1', {}, 'Archive'));
   else if (view.name === 'settings') top.replaceChildren(back, el('h1', {}, 'Settings'));
+  else if (g) top.replaceChildren(back, el('h1', {}, g.name), btnIcon(I.more, 'Edit category', () => editGroup(g)));
   else top.replaceChildren(back, el('h1', {}, l.name), btnIcon(I.more, 'Edit list', () => editList(l)));
 }
 function syncBadge() {
@@ -566,6 +651,10 @@ function drawChips() {
   };
   const lifeChips = to => { const now = untilFor(to); return [...LIVES().map(([t, d]) => chip(t, now === d, () => choose(d))), dateButton(now, 'chip', choose)].map(c => { c.classList.add('short'); return c; }); };
   if (l) {
+    if (l.type === 'restock') {
+      const n = openItems(l).length, show = to => () => { history.replaceState(null, '', '#/l/' + l.id + to); route(); };
+      return box.replaceChildren(chip('All items', !view.shop, show('')), chip('To get' + (n ? ' ' + n : ''), view.shop, show('/get')));
+    }
     if (l.type !== 'kit') return box.replaceChildren(...(!text.trim() || !canExpire(l) ? [] : picking ? lifeChips(l) : [lifeChip(l)]));
     const mode = kitMode || (l.run ? 'once' : 'always');
     const set = m => () => { kitMode = m; drawChips(); };
@@ -576,7 +665,7 @@ function drawChips() {
   if (picking && timed) { box.replaceChildren(...lifeChips(to)); box.scrollLeft = 0; return; }
   const last = norm(split(r.body || '').pop() || '');
   const score = x => (r.list === x ? 1e6 : 0) + (last.length > 1 && itemsOf(x.id).some(i => itemKey(i).startsWith(last)) ? 1e5 : 0)
-    + (x.type === 'kit' && x.run ? 1e4 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
+    + (x.type === 'kit' && x.run ? 1e4 : 0) + (view.group && x.group === view.group ? 1e3 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
   const chips = lists().map(x => [score(x), x]).sort((a, b) => b[0] - a[0]).slice(0, 12).map(([, x]) => chip(x.name, r.list === x, () => {
     if ($('box').value.trim()) capture($('box').value, x);
     else { target = target === x.id ? null : x.id; drawChips(); $('box').focus(); }
@@ -587,14 +676,14 @@ function drawChips() {
 }
 
 function render() {
-  if (view.id && !getList(view.id)) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
+  if ((view.id && !getList(view.id)) || (view.group && !recs.has(view.group))) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
   const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
   drawTop(); drawn = dayNow();
   if (view.name === 'archive') fillArchive();
   else if (view.name !== 'settings') {
-    const found = matches($('box').value);
+    const found = results();
     finding = found.length > 0;
-    main.replaceChildren(...(finding ? [block('Found', found.map(matchRow))] : view.id ? drawList(getList(view.id)) : drawHome()));
+    main.replaceChildren(...(finding ? found : view.id ? drawList(getList(view.id)) : view.group ? drawGroup(recs.get(view.group)) : drawHome()));
   }
   $('dock').hidden = aside();
   drawChips(); main.scrollTop = y;
@@ -602,9 +691,9 @@ function render() {
 }
 function route() {
   const h = location.hash.slice(2).split('/');
-  view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
+  view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1], shop: h[2] === 'get' } : h[0] === 'g' && recs.has(h[1]) ? { name: 'group', id: null, group: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
   if (view.name === 'archive') drawArchive();
-  target = null; kitMode = ''; openDone = !!(reveal && reveal.done);
+  target = null; kitMode = ''; ranked = null; openDone = !!(reveal && reveal.done);
   render(); $('main').scrollTop = 0;
   const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
   if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); }
@@ -677,9 +766,17 @@ function editItem(i) {
       !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, 'Archive'))));
 }
 
-function editList(l) {
-  let type = l ? l.type : 'kit';
-  const name = el('input', { value: l ? l.name : '', placeholder: 'Beach day, Sam’s birthday, Hardware store', required: true });
+function editGroup(g) {
+  const name = el('input', { value: g.name, required: true });
+  openSheet(el('form', { onsubmit: e => { e.preventDefault(); const n = name.value.trim(); if (!n) return; commit([{ ...recs.get(g.id), name: n }]); sheet.close(); } },
+    el('h3', {}, 'Edit category'), el('label', { class: 'f' }, 'Name', name), el('div', { class: 'acts' }, el('button', { class: 'btn main' }, 'Save'))));
+}
+function editList(l, g = groupOf(l)) {
+  let type = l ? l.type : 'restock';
+  const cat = el('input', { value: g ? g.name : '', placeholder: 'Shopping', oninput: () => drawCats() }), cats = el('div', { class: 'pick' });
+  const drawCats = () => { cats.hidden = !groups().length; cats.replaceChildren(...groups().map(x => { const on = norm(cat.value) === norm(x.name); return el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { cat.value = on ? '' : x.name; drawCats(); } }, x.name); })); };
+  drawCats();
+  const name = el('input', { value: l ? l.name : '', placeholder: 'Costco, Beach day, Sam’s birthday', required: true });
   const date = el('input', { type: 'date', value: l && l.date || '' }), yearly = el('input', { type: 'checkbox', checked: l && l.date ? !!l.yearly : true });
   const when = el('div', {}, el('label', { class: 'f' }, 'Date (optional)', date), el('label', { class: 'check' }, yearly, 'Repeats every year'));
   const types = el('div', { class: 'types' });
@@ -693,18 +790,24 @@ function editList(l) {
     e.preventDefault();
     const n = name.value.trim(); if (!n) return;
     const more = type === 'stash' ? { date: date.value, yearly: yearly.checked } : {};
+    const c = cat.value.trim(), old = c && [...groups(), ...[...recs.values()].filter(x => x.kind === 'group' && !x.deleted)].find(x => norm(x.name) === norm(c));
+    const made = c && !old && { id: uid(), kind: 'group', name: c, created: Date.now() };
+    more.group = c ? (old || made).id : null;
     const r = l ? { ...recs.get(l.id), name: n, ...more } : newList(type, n, more);
-    commit([r]); sheet.close(); if (!l) location.hash = '#/l/' + r.id;
-  } }, el('h3', {}, l ? 'Edit list' : 'New list'), el('label', { class: 'f' }, 'Name', name), types, when,
+    commit(made ? [made, r] : [r]); sheet.close(); if (!l) location.hash = '#/l/' + r.id;
+  } }, el('h3', {}, l ? 'Edit list' : 'New list'), el('label', { class: 'f' }, 'Name', name), el('div', { class: 'f' }, el('label', {}, 'Category (optional)', cat), cats), types, when,
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, l ? 'Save' : 'Create list'),
       l && el('button', { type: 'button', class: 'btn end', onclick: () => {
         sheet.close(); const archived = Date.now();   // the same on all of them, so they come back together
         const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, archived })));
-        location.hash = '#/'; toast(l.name + ' archived', [['Undo', undo]]);
+        location.hash = upFrom(l); toast(l.name + ' archived', [['Undo', undo]]);
       } }, 'Archive list'))));
 }
 
 /* ---------- sync ---------- */
+/* A server that hasn't been updated yet drops kinds it doesn't know, so those wait here until it says it can take them. */
+let kinds = ['list', 'item'];
+const unsent = () => [...recs.values()].filter(r => r.dirty && kinds.includes(r.kind));
 let state = 'ok', problem = '', busy = false, again = false, timer, touched = Date.now();
 const post = (what, body, type = 'application/json') => fetch('api/index.php?do=' + what, { method: 'POST', headers: { 'Content-Type': type, 'X-Device-Token': meta.token }, body });
 /* For photos: the answer as it came, or an error like the ones from api(). */
@@ -726,9 +829,9 @@ async function sync() {
   busy = true;
   try {
     for (let more = true, n = 0; more && n < 200; n++) {
-      const sent = [...recs.values()].filter(r => r.dirty).slice(0, 200);
+      const sent = unsent().slice(0, 200);
       const res = await api('sync', { since: meta.since, db: meta.db, changes: sent.map(({ id, kind, updated, dirty, ...data }) => ({ id, kind, updated, data })) });
-      const touch = new Map();
+      const touch = new Map(); kinds = res.kinds || ['list', 'item'];
       if (res.reset) {
         for (const r of recs.values()) { const c = { ...r, dirty: true }; recs.set(r.id, c); touch.set(r.id, c); }
         meta.since = 0; meta.db = res.db; await save([...touch.values()]); continue;
@@ -745,7 +848,7 @@ async function sync() {
       meta.since = res.seq; meta.db = res.db;
       if (touch.size || moved) await save([...touch.values()]);
       if (news) render();
-      more = res.more || [...recs.values()].some(r => r.dirty);
+      more = res.more || unsent().length > 0;
     }
     setState(stuck ? 'error' : 'ok', stuck); nameLinks(); movePhotos();
   } catch (e) {
@@ -911,7 +1014,7 @@ async function restore(e) {
   try {
     const j = JSON.parse(await f.text());
     if (!['fergit', 'remember'].includes(j.app) || !Array.isArray(j.records)) throw 0;
-    const ok = j.records.filter(r => r && typeof r.id === 'string' && (r.kind === 'list' ? typeof r.name === 'string' && TYPES[r.type] : r.kind === 'item' && typeof r.text === 'string'));
+    const ok = j.records.filter(r => r && typeof r.id === 'string' && (r.kind === 'list' ? typeof r.name === 'string' && TYPES[r.type] : r.kind === 'item' ? typeof r.text === 'string' : r.kind === 'group' ? typeof r.name === 'string' : r.kind === 'check' && typeof r.item === 'string' && r.at > 0));
     const plain = r => r && JSON.stringify(Object.entries(r).filter(([k]) => k !== 'updated' && k !== 'dirty').sort());
     const diff = ok.filter(r => plain(r) !== plain(recs.get(r.id)));
     if (!diff.length) return toast('Everything in that file is already here.');

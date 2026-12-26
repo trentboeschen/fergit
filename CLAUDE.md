@@ -11,12 +11,15 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 
 ## How it works
 - `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
-- Records are `list` (type `kit`, `stash` or `restock`) or `item`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add sets `deleted: true`, so it syncs.
+- Records are `list` (type `kit`, `stash` or `restock`, shown as Shopping), `item`, `group` (a category, named by `list.group`) or `check`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add or taking back a tick sets `deleted: true`, so it syncs.
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
+- Each check-off is a `check` record: `item`, `at` and `got` (when it was bought, 0 until then). `times()` counts them, plus the older `item.bought`. Never keep a count on the item: two devices would overwrite each other.
+- On a `restock` list `done: 0` means needed, so All items shows it ticked and To get (`#/l/<id>/get`) shows it unticked. `byTimes()` fixes the order when the list is opened, so rows don't move while tapping.
+- A new record kind must be added to `KINDS` in `api/index.php`. The server names them in each sync and devices hold back the rest, so an older server can't drop them.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
 - `item.until` is the last day a note shows (`''` or missing: it stays). Expiry is never written, `away()` works it out from the local day, which turns over at 4 AM. New Inbox notes get today; ideas, photos and Shortcut notes stay. Only the Inbox and `stash` lists expire (`canExpire()`).
 - `grouped()` splits records into the everyday lists and `archive`. The archive only shows at `#/archive`, never in the box's results.
-- The one box saves and finds: `matches()` shows results while typing, and Enter always saves.
+- The one box saves and finds: `matches()` shows results while typing, and Enter always saves. When the text is going to a list, `options()` puts items from every list above them, and tapping one adds it with `capture(text, list, pick)`.
 - Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - Photos: an item with `photo` (its size), `thumb` (a small data URL) and `words` (the text in it). The JPEG is in its own IndexedDB, `fergit-photos`, and on the server as `data/photo-<id>.jpg`. `movePhotos()` sends and fetches them after a sync.
 - A web page can't call Apple's text recognition. The photo sheet shows a real, selectable `<img>` so Live Text works on it, and the text is pasted into `words`.
@@ -30,4 +33,4 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 
 ## Not built yet
 - Push reminders for dated lists (needs a cron job on the host)
-- Restock suggestions, from the purchase times already saved in `item.bought`
+- Restock suggestions, from the times in the `check` records and `item.bought`

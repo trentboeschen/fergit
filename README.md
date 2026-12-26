@@ -4,9 +4,15 @@ Fast lists of things to remember. A single-user, offline-first PWA with a small 
 
 - **Checklists** start fresh every time ("heading out"), with one-off extras.
 - **Ideas** collect under a person or event, and resurface as its date gets close.
-- **Restock** lists put checked items away until you need them again.
+- **Shopping** lists keep everything you buy at a store, with what you check most often at the top.
 
 Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file an idea for Sam.
+
+Lists can sit in a category, such as Shopping > Costco. Set it when you make a list, or from the three dots on the list. A category disappears when its last list leaves.
+
+On a shopping list, tick what you need, then tap To get for only those and check them off as you go. Every check-off is saved as its own record with its time, so the counts and the order cover all time and all your devices. Unticking on the same day takes the count back.
+
+While you type on a list, things already on any of your lists show up to add with a tap. The same works after a list's name (`costco: cof`) or with its chip picked.
 
 The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
 
