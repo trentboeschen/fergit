@@ -32,8 +32,9 @@ def till(g,done):
     raise SystemExit('Waited too long')
 with sync_playwright() as p:
     b=p.chromium.launch(); errs=[]
+    calm=dict(reduced_motion='reduce')   # rows that are leaving would still be counted, so motion has its own part at the end
     def dev(**k):
-        c=b.new_context(**k); g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e))); g.on('console',lambda m:m.type=='error' and errs.append(m.text)); g.goto(U); g.wait_for_selector('.rows'); return c,g
+        c=b.new_context(**{**calm,**k}); g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e))); g.on('console',lambda m:m.type=='error' and errs.append(m.text)); g.goto(U); g.wait_for_selector('.rows'); return c,g
     ph=dict(viewport={'width':390,'height':844},device_scale_factor=2,has_touch=True)
     ca,A=dev(**ph); cb,B=dev(viewport={'width':1100,'height':800},color_scheme='dark')
     def add(g,t): g.fill('#box',t); g.press('#box','Enter'); g.wait_for_timeout(60)
@@ -171,7 +172,7 @@ with sync_playwright() as p:
     A.goto(U+'#/settings'); A.click('text=Pair another device'); A.wait_for_selector('.code')
     fonts=A.evaluate("[...new Set([...document.querySelectorAll('body, body *')].map(n=>getComputedStyle(n).fontFamily))]")
     ck('only sans fonts '+str(fonts),all(f.endswith('sans-serif') and 'mono' not in f for f in fonts)); A.click('text="Close"'); A.click('[aria-label=Back]')
-    A.click('[aria-label="Start Heading out"]'); A.click('text=Phone'); ck('nothing animates',A.evaluate('document.getAnimations().length')==0); A.click('text="Finish"')
+    A.click('[aria-label="Start Heading out"]'); A.click('text=Phone'); ck('nothing moves when asked for less motion',A.evaluate('document.getAnimations().length')==0); A.click('text="Finish"')
     # find
     A.fill('#box','head'); ck('finds lists and items','wireless headphones' in main(A) and 'Heading out' in main(A) and 'Inbox' not in main(A))
     A.fill('#box','sam chess'); ck('finds by list and text',A.locator('#main .row').count()==1)
@@ -181,7 +182,7 @@ with sync_playwright() as p:
     A.keyboard.press('Escape'); ck('escape clears',A.input_value('#box')=='' and 'New list' in main(A))
     A.keyboard.type('dentist bill'); A.keyboard.press('Enter'); A.wait_for_timeout(60); ck('enter always saves','dentist bill' in main(A) and 'Lists' in main(A))
     # how long notes stay: its own device, with a clock that can be moved
-    cc=b.new_context(**ph,timezone_id='America/New_York'); C=cc.new_page(); C.on('pageerror',lambda e:errs.append(str(e))); C.clock.install(time='2027-03-02T15:00:00-05:00'); C.goto(U); C.wait_for_selector('.rows')
+    cc=b.new_context(**calm,**ph,timezone_id='America/New_York'); C=cc.new_page(); C.on('pageerror',lambda e:errs.append(str(e))); C.clock.install(time='2027-03-02T15:00:00-05:00'); C.goto(U); C.wait_for_selector('.rows')
     tag=lambda t:C.locator('.row:has-text("%s") .until'%t).inner_text() if C.locator('.row:has-text("%s") .until'%t).count() else ''
     shot=lambda n:os.environ.get('SHOTS') and C.screenshot(path=os.environ['SHOTS']+'/'+n+'.png')
     def put(t,*picks):
@@ -214,7 +215,7 @@ with sync_playwright() as p:
     ck('back to stay',tag('Call the vet')=='' and all(x in main(C) for x in('Call the vet','Water the plants','Gifts for Ann')))
     ck('nothing deleted',C.evaluate('recs.size')==n and not C.evaluate('[...recs.values()].some(r=>r.deleted)'))
     # shopping: category, store, everything by how often it was checked. A clock that can be moved, then a second device
-    cd=b.new_context(**ph,timezone_id='America/New_York'); D=cd.new_page(); D.on('pageerror',lambda e:errs.append(str(e))); D.clock.install(time='2027-03-02T15:00:00-05:00'); D.goto(U); D.wait_for_selector('.rows')
+    cd=b.new_context(**calm,**ph,timezone_id='America/New_York'); D=cd.new_page(); D.on('pageerror',lambda e:errs.append(str(e))); D.clock.install(time='2027-03-02T15:00:00-05:00'); D.goto(U); D.wait_for_selector('.rows')
     order=lambda g:g.locator('[role=checkbox]').evaluate_all("a=>a.map(n=>n.innerText.trim().replace(/\\s+/g,' ')+(n.ariaChecked==='true'?' on':''))")
     snap=lambda n:os.environ.get('SHOTS') and D.screenshot(path=os.environ['SHOTS']+'/'+n+'.png')
     tap=lambda t:(D.click('[role=checkbox]:has-text("%s")'%t),D.wait_for_timeout(20))
@@ -256,10 +257,25 @@ with sync_playwright() as p:
     A.click('[role=checkbox]:has-text("eggs")'); A.wait_for_timeout(900); ck('waits for a newer server',A.evaluate("held.length===0&&[...recs.values()].some(r=>r.dirty&&r.kind==='check')&&![...recs.values()].some(r=>r.dirty&&kinds.includes(r.kind))"))
     A.reload(); A.wait_for_selector('.rows'); till(A,lambda:not A.evaluate('[...recs.values()].some(r=>r.dirty)')); ck('then sends them',True)
     n=lambda g:g.evaluate("times([...recs.values()].find(r=>r.text==='eggs'))"); was=n(A)
-    tok=A.evaluate('meta.token'); two=b.new_context(**ph); E=two.new_page(); E.goto(U); E.wait_for_selector('.rows'); E.evaluate("async t=>{meta.token=t;await sync()}",tok); till(E,lambda:n(E)==was)
+    tok=A.evaluate('meta.token'); two=b.new_context(**calm,**ph); E=two.new_page(); E.goto(U); E.wait_for_selector('.rows'); E.evaluate("async t=>{meta.token=t;await sync()}",tok); till(E,lambda:n(E)==was)
     for g in(A,E): g.evaluate("()=>{const i=[...recs.values()].find(r=>r.text==='eggs');commit([check(i,{got:Date.now()})])}")
     A.wait_for_timeout(700); E.evaluate('sync()'); A.evaluate('sync()'); till(A,lambda:n(A)==was+2 and n(E)==was+2); ck('counts from two devices add up',True)
     ck('category on the other device',E.locator('.row .go:has-text("Shopping")').count()==1)
+    # motion: the page is final at once, what left is out of reach until it has closed, and nothing is left behind
+    cm=b.new_context(**ph); M=cm.new_page(); M.on('pageerror',lambda e:errs.append(str(e))); M.goto(U); M.wait_for_selector('.rows')
+    live=lambda t:M.locator('#main .row:not([inert], [inert] *):has-text("%s")'%t).count(); gone=lambda:M.locator('#main [inert]').count(); rest=lambda:till(M,lambda:M.evaluate('document.getAnimations().length')==0 and not gone())
+    slow=lambda on:M.evaluate("on=>{const real=Element.prototype.real||(Element.prototype.real=Element.prototype.animate);Element.prototype.animate=on?function(f,o){const a=real.call(this,f,o);a.pause();return a}:real;if(!on)document.getAnimations().forEach(a=>a.play())}",on)
+    for t in('One','Two','Three'): M.fill('#box',t); M.press('#box','Enter')
+    ck('fast typing keeps everything',all(live(t)==1 for t in('One','Two','Three')) and M.input_value('#box')==''); rest()
+    slow(True); M.click('[role=checkbox]:has-text("Two")'); ck('leaving row is struck, in place and out of reach',live('Two')==0 and gone()==1 and M.locator('.inbox.row').all_inner_texts()[1].startswith('Two') and M.locator('[inert].on').count()==1)
+    M.evaluate('render()'); ck('another draw keeps it closing',gone()==1 and M.locator('.inbox.row').all_inner_texts()[1].startswith('Two'))
+    M.click('#toast >> text="Undo"'); ck('undo brings back one',live('Two')==1 and gone()==0); slow(False); rest()
+    for t in('One','Two','Three'): M.click('[role=checkbox]:has-text("%s"):not([inert] *)'%t)
+    ck('fast tapping checks off each',not any(live(t) for t in('One','Two','Three'))); rest(); ck('section closed','Inbox' not in M.inner_text('#main'))
+    M.fill('#box','groceries: milk'); M.press('#box','Enter'); ck('its list lights up',M.evaluate("document.querySelector('[data-r=seed-shop]').getAnimations().length")==1); rest()
+    M.fill('#box','milk'); M.click('.go:has-text("milk")'); M.wait_for_timeout(30); ck('found item lights up',M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1 and M.evaluate("main.getAnimations().length")==1); rest()
+    M.fill('#box','Milk'); M.press('#box','Enter'); ck('already there lights up',live('milk')==1 and M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1); rest()
+    M.click('[aria-label=Back]'); rest(); M.click('[aria-label="Start Heading out"]'); M.wait_for_selector('.bar'); rest(); slow(True); M.click('text=Phone'); ck('bar grows from where it was',M.evaluate("document.querySelector('.bar i').offsetWidth")==0); slow(False); rest(); ck('bar ends right',M.evaluate("document.querySelector('.bar i').offsetWidth")>50)
     errs=[e for e in errs if not any(x in e for x in ('403','401','INTERNET_DISCONNECTED'))]
     ck('no page errors '+str(errs or ''),not errs)
 sys.exit(bool(bad))

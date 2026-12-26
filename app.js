@@ -150,6 +150,7 @@ async function addPhotos(files) {
   }
   if (!out.length) { if (!$('box').value) $('box').value = text; typed(); return toast(wrong); }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
+  for (const i of out) landed.set(i.id, true);
   const undo = commit([...(r.make ? [l] : []), ...ticked(l, out)]);
   toast(wrong || (out.length > 1 ? out.length + ' photos' : r.body ? say(out[0]) : 'Photo') + ' added to ' + (l ? l.name : 'Inbox') + (once.once === 'next' ? ' for next time' : stays(once.until)), [['Undo', undo]]);
 }
@@ -403,10 +404,11 @@ function capture(text, force, pick) {
     if (l && l.type === 'restock') {
       /* Something archived from this list comes back with its history instead of starting again from nothing. */
       const same = mine.find(i => itemKey(i) === norm(t)) || [...recs.values()].find(i => i.kind === 'item' && i.list === l.id && i.archived && !i.deleted && itemKey(i) === norm(t));
-      if (same) { if (same.done || same.archived) out.push({ ...same, done: 0, archived: 0 }); else already++; continue; }
+      if (same) { landed.set(same.id, !!same.archived); if (same.done || same.archived) out.push({ ...same, done: 0, archived: 0 }); else already++; continue; }
       if (kept.includes(norm(t))) continue;
     }
-    if (l && l.type === 'kit' && kitItems(l).some(i => norm(i.text) === norm(t))) { already++; continue; }
+    const usual = l && l.type === 'kit' && kitItems(l).find(i => norm(i.text) === norm(t));
+    if (usual) { landed.set(usual.id, false); already++; continue; }
     const more = { ...onceFor(l), until };
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
@@ -417,6 +419,8 @@ function capture(text, force, pick) {
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const where = l ? l.name : 'Inbox';
   if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
+  for (const o of out) if (o.kind === 'item' && !landed.has(o.id)) landed.set(o.id, true);
+  sentOff();
   const undo = commit([...out.filter(o => o.kind === 'list'), ...ticked(l, out.filter(o => o.kind === 'item'))]);
   const items = out.filter(o => o.kind === 'item');
   const acts = [['Undo', undo]];
@@ -539,7 +543,7 @@ function itemRow(i, l, opts = {}) {
   const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) ? el('span', { class: 'until' }, untilWords(i.until)) : opts.n ? el('span', { class: 'until' }, opts.n + '×') : null;
   const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
   const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
-  return el('div', { class: `row ${type}${struck ? ' on' : on ? ' want' : ''}` },
+  return el('div', { class: `row ${type}${struck ? ' on' : on ? ' want' : ''}`, 'data-r': i.id },
     /* A link can't sit inside a button, so here the row is a plain box: the link opens, the rest checks it off. */
     linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label, last)
       : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label, last)
@@ -547,15 +551,15 @@ function itemRow(i, l, opts = {}) {
     i.photo ? el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(i), onclick: () => editItem(i), 'data-k': 'e' + i.id }, el('img', { src: i.thumb, alt: '' }))
       : btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
-const block = (title, rows, side) => el('section', {}, title && el('h2', {}, title, side), el('div', { class: 'rows' }, rows));
-const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit' }, b); };
+const block = (title, rows, side) => el('section', { 'data-r': title || 'all' }, title && el('h2', {}, title, side), el('div', { class: 'rows', 'data-r': 'rows' }, rows));
+const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit', 'data-bar': l.id }, b); };
 
-const listRow = l => el('div', { class: 'row' },
+const listRow = l => el('div', { class: 'row', 'data-r': l.id },
   el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
     el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
   l.type === 'kit' && !l.run && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'));
 /* The number is what there is to get in all its shopping lists. */
-const groupRow = g => el('div', { class: 'row' },
+const groupRow = g => el('div', { class: 'row', 'data-r': g.id },
   el('button', { type: 'button', class: 'go', onclick: () => openMatch(g), 'data-k': 'g' + g.id }, el('span', {}, g.name),
     el('span', { class: 'count' }, inGroup(g).filter(l => l.type === 'restock').reduce((n, l) => n + openItems(l).length, 0) || '', svg(I.into))));
 const drawGroup = g => [inGroup(g).length > 0 && block('', inGroup(g).map(listRow)),
@@ -565,17 +569,17 @@ function drawHome() {
   const out = [], all = lists();
   for (const l of all.filter(l => l.type === 'kit' && l.run)) {
     const left = kitLeft(l);
-    out.push(el('section', {},
+    out.push(el('section', { 'data-r': 'k' + l.id },
       el('h2', {}, el('button', { type: 'button', class: 'plain', onclick: () => location.hash = '#/l/' + l.id }, l.name), el('span', { class: 'note' }, left.length ? left.length + ' left' : 'All set')),
       progress(l),
-      left.length ? el('div', { class: 'rows' }, left.map(i => itemRow(i, l)))
+      left.length ? el('div', { class: 'rows', 'data-r': 'rows' }, left.map(i => itemRow(i, l)))
         : el('button', { type: 'button', class: 'btn main wide', onclick: () => finishKit(l) }, 'Finish')));
   }
   /* Notes with a last day come first, so the ones that stay can pile up without burying them. */
   const inbox = itemsOf(null), stacks = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
-  if (stacks.length) out.push(el('section', {}, el('h2', {}, 'Inbox'), stacks.map(g => el('div', { class: 'rows' }, g.map(i => itemRow(i, null))))));
+  if (stacks.length) out.push(el('section', { 'data-r': 'inbox' }, el('h2', {}, 'Inbox'), stacks.map(g => el('div', { class: 'rows', 'data-r': g[0].until ? 'dated' : 'kept' }, g.map(i => itemRow(i, null))))));
   const soonLists = all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0 && d.days <= 28).sort((a, b) => a[1].days - b[1].days);
-  if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row' },
+  if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row', 'data-r': 'c' + l.id },
     el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
       el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
   out.push(block('Lists', [...groups().map(groupRow), ...all.filter(l => !groupOf(l) && !(l.type === 'kit' && l.run)).map(listRow)],
@@ -612,7 +616,7 @@ function drawList(l) {
   const need = mine.filter(i => !i.done), put = mine.filter(i => i.done).sort((a, b) => b.done - a.done);
   if (need.length) out.push(block('', need.map(i => itemRow(i, l))));
   else out.push(el('p', { class: 'hint' }, 'Nothing saved yet.'));
-  if (put.length) out.push(el('details', { open: openDone, ontoggle: e => openDone = e.target.open }, el('summary', {}, 'Done (' + put.length + ')'), el('div', { class: 'rows' }, put.map(i => itemRow(i, l)))));
+  if (put.length) out.push(el('details', { open: openDone, ontoggle: e => openDone = e.target.open }, el('summary', {}, 'Done (' + put.length + ')'), el('div', { class: 'rows', 'data-r': 'done' }, put.map(i => itemRow(i, l)))));
   return out;
 }
 let openDone = false;
@@ -675,9 +679,91 @@ function drawChips() {
   box.replaceChildren(...chips); box.scrollLeft = 0;
 }
 
+/* ---------- motion: each one shows where something came from, went or landed ----------
+   The page is always drawn in its final state first and the motion plays over it, so it never holds up typing or a tap.
+   'data-r' names the parts of a page. A path of those names says whether a part came, went or stayed between two draws. */
+const EASE = 'cubic-bezier(.2, .8, .2, 1)', still = matchMedia('(prefers-reduced-motion: reduce)');
+const moves = () => !still.matches && !document.hidden;
+const landed = new Map();   // ids of what was just added, to show where it went, and whether it made a new row
+let scene = '', effects = [], swiped = false;
+const flat = { height: '0px', minHeight: '0px', marginTop: '0px', marginBottom: '0px', opacity: 0, overflow: 'hidden' };
+const full = n => ({ height: n.offsetHeight + 'px', opacity: 1, overflow: 'hidden' });
+const EFFECTS = {
+  open: [200, n => [n.animate([flat, full(n)], { duration: 200, easing: EASE })]],
+  tick: [180, n => [n.querySelector('.tick').animate([{ transform: 'scale(.75)' }, { transform: 'scale(1.12)', offset: .6 }, { transform: 'none' }], { duration: 180, easing: 'ease-out' }),
+    n.querySelector('.tick path').animate([{ strokeDasharray: 24, strokeDashoffset: 24 }, { strokeDasharray: 24, strokeDashoffset: 0 }], { duration: 180, easing: 'ease-out' })]],
+  /* A change of color is no movement, so this one also shows when the device asks for less motion. */
+  flash: [900, n => [n.animate([{ backgroundColor: 'rgb(242 182 50 / .45)' }, { backgroundColor: 'rgb(242 182 50 / 0)' }], { duration: 900, easing: 'ease-in' })]],
+};
+const start = (n, name) => { effects.push({ path: n.path, name, t: performance.now() }); EFFECTS[name][1](n); };
+const isTicked = n => n.classList.contains('on') || n.classList.contains('want');
+/* What is on the page now, by path. 'up' is the part it sits in, '' for the page, or null inside something unnamed. */
+function parts() {
+  const main = $('main'), out = new Map();
+  for (const n of main.querySelectorAll('[data-r]')) {
+    const p = n.parentElement;
+    n.up = p === main ? '' : p.path ?? null; n.path = (n.up || '') + '/' + n.dataset.r;
+    n.prev = n.previousElementSibling; n.at = n.prev && n.prev.path ? n.prev.at + 1 : [...p.children].indexOf(n);
+    out.set(n.path, n);
+  }
+  return out;
+}
+const beforeDraw = () => ({ scene: finding ? '' : scene, parts: parts(), bars: new Map([...document.querySelectorAll('[data-bar]')].map(b => [b.dataset.bar, b.firstChild.offsetWidth])) });
+function showChange(old) {
+  const now = parts(), t = performance.now();
+  scene = finding ? '' : [view.name, view.id, view.group, !!view.shop].join(' ');
+  /* Another draw can come halfway, from a sync or fast typing. What was still moving goes on from where it was. */
+  effects = effects.filter(e => t - e.t < EFFECTS[e.name][0]);
+  for (const e of effects) { const n = now.get(e.path); if (n) for (const a of EFFECTS[e.name][1](n)) a.currentTime = t - e.t; }
+  if (moves() && scene && scene === old.scene) {
+    const had = path => { const o = old.parts.get(path); return o && !o.inert; };
+    const came = [...now.values()].filter(n => !had(n.path) && (n.up === '' || had(n.up)));
+    const went = [...old.parts.values()].filter(o => !now.has(o.path) && (o.up === '' || now.has(o.up)));
+    for (const [path, n] of now) if (isTicked(n) && had(path) && !isTicked(old.parts.get(path))) start(n, 'tick');
+    /* More than this at once is a new page rather than a change to follow. */
+    if (came.length + went.length <= 12) { for (const n of came) start(n, 'open'); for (const o of went) foldAway(o, now); }
+    for (const b of document.querySelectorAll('[data-bar]')) if (old.bars.has(b.dataset.bar)) b.firstChild.animate([{ width: old.bars.get(b.dataset.bar) + 'px' }, { width: b.firstChild.style.width }], { duration: 250, easing: EASE });
+  }
+  for (const n of new Set([...landed.keys()].map(id => landing(id, now)))) if (n) {
+    if (!old.scene && moves() && landed.get(n.dataset.r)) start(n, 'open');   // the box was showing results, so there is nothing to compare with
+    start(n, 'flash');
+  }
+  landed.clear();
+}
+/* Puts something that left back in its old place, out of reach, while it is crossed out and closes up. */
+function foldAway(o, now) {
+  const up = o.up ? now.get(o.up) : $('main');
+  let p = o.prev; while (p && !now.has(p.path)) p = p.prev;
+  if (p) now.get(p.path).after(o); else up.insertBefore(o, up.children[o.at] || null);
+  now.set(o.path, o);
+  if (o.inert) return;   // it was already closing when the page was drawn again
+  o.inert = true; let wait = 0;
+  for (const n of o.querySelectorAll('[data-k]')) n.removeAttribute('data-k');
+  for (const n of [o, ...o.querySelectorAll('.row')]) {
+    const r = recs.get(n.dataset.r);
+    if (r && r.done && !isTicked(n) && n.querySelector('.tick')) { n.classList.add('on'); EFFECTS.tick[1](n); wait = 140; }
+  }
+  o.animate([full(o), flat], { duration: 180, delay: wait, easing: EASE, fill: 'both' }).onfinish = () => o.remove();
+}
+/* The row something new is in, or else the list or category it went to. */
+function landing(id, now) {
+  const l = getList(recs.get(id).list), rows = [...now.values()].filter(n => !n.inert);
+  for (const x of [id, l && l.id, l && l.group]) { const n = x && rows.find(n => n.dataset.r === x); if (n) return n; }
+}
+/* Going into something comes from the right, going back from the left. */
+const depth = v => ({ home: 0, group: 1, settings: 1 })[v.name] ?? 2;
+function turnPage(from) {
+  const same = from.name === view.name && from.id === view.id && from.group === view.group;
+  if (!same && !swiped && moves()) for (const n of [$('main'), $('top').querySelector('h1')])
+    n.animate([{ transform: `translateX(${depth(view) < depth(from) ? -28 : 28}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 180, easing: EASE });
+  swiped = false;
+}
+/* The arrow leaves the button and the next one arrives: it is saved, and the box is ready again. */
+const sentOff = () => moves() && $('add').firstElementChild.animate([{ transform: 'none' }, { transform: 'translateY(-38px)', offset: .5 }, { transform: 'translateY(38px)', offset: .5 }, { transform: 'none' }], { duration: 260, easing: 'ease-in-out' });
+
 function render() {
   if ((view.id && !getList(view.id)) || (view.group && !recs.has(view.group))) { view = { name: 'home', id: null }; history.replaceState(null, '', '#/'); }
-  const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop;
+  const key = document.activeElement && document.activeElement.dataset.k, main = $('main'), y = main.scrollTop, old = beforeDraw();
   drawTop(); drawn = dayNow();
   if (view.name === 'archive') fillArchive();
   else if (view.name !== 'settings') {
@@ -686,17 +772,18 @@ function render() {
     main.replaceChildren(...(finding ? found : view.id ? drawList(getList(view.id)) : view.group ? drawGroup(recs.get(view.group)) : drawHome()));
   }
   $('dock').hidden = aside();
-  drawChips(); main.scrollTop = y;
+  drawChips(); showChange(old); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
 }
 function route() {
-  const h = location.hash.slice(2).split('/');
+  const from = drawn && view, h = location.hash.slice(2).split('/');
   view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1], shop: h[2] === 'get' } : h[0] === 'g' && recs.has(h[1]) ? { name: 'group', id: null, group: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
   if (view.name === 'archive') drawArchive();
   target = null; kitMode = ''; ranked = null; openDone = !!(reveal && reveal.done);
   render(); $('main').scrollTop = 0;
+  if (from) turnPage(from);
   const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
-  if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); }
+  if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); start(at.closest('.row'), 'flash'); }
   reveal = null;
   if (view.name === 'settings') drawSettings(h[0] === 'pair' ? h[1] : '');
 }
@@ -707,6 +794,7 @@ function toast(msg, acts = []) {
   const t = $('toast');
   t.replaceChildren(el('span', {}, msg), ...acts.map(([label, fn]) => el('button', { type: 'button', onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); }, onclick: () => { t.hidden = true; fn(); } }, label)));
   t.hidden = false; clearTimeout(toastTimer);
+  if (moves()) t.animate([{ transform: 'translateY(14px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 160, easing: EASE });
   toastTimer = setTimeout(() => t.hidden = true, acts.length ? 7000 : 4000);
 }
 
@@ -913,9 +1001,9 @@ function drawArchive() {
       return !(l && !l.deleted && l.archived === r.archived);   // shown as one row, the list
     });
     const show = digAll ? found : found.slice(0, 100);
-    list.replaceChildren(...(found.length ? [el('div', { class: 'rows' }, show.map(({ r, at, why, day }) => {
+    list.replaceChildren(...(found.length ? [el('div', { class: 'rows', 'data-r': 'archive' }, show.map(({ r, at, why, day }) => {
       const when = day ? asDate(day) : new Date(at), year = when.getFullYear() === new Date().getFullYear() ? '' : ', ' + when.getFullYear();
-      return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go', onclick: () => r.kind === 'list' ? oldList(r) : editItem(r), 'data-k': 'a' + r.id },
+      return el('div', { class: 'row', 'data-r': r.id }, el('button', { type: 'button', class: 'go', onclick: () => r.kind === 'list' ? oldList(r) : editItem(r), 'data-k': 'a' + r.id },
         el('span', {}, r.kind === 'list' ? r.name : pretty(r), el('small', {}, [r.kind === 'list' ? 'List' : nameOfList(r), why + ' ' + dateWords(when) + year].filter(Boolean).join(' · ')))),
       r.thumb && el('img', { class: 'thumb', src: r.thumb, alt: '' }),
       el('button', { type: 'button', class: 'btn small', 'aria-label': 'Restore ' + (r.kind === 'list' ? r.name : say(r)), onclick: () => bringBack(r) }, 'Restore'));
@@ -1047,6 +1135,8 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); all[(Math.max(0, all.indexOf(at)) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
   } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); box.focus(); }
 });
+/* A swipe back already moves the page on some browsers, so it isn't moved twice. This fires before hashchange. */
+addEventListener('popstate', e => swiped = !!e.hasUAVisualTransition);
 addEventListener('hashchange', route);
 if (window.visualViewport) {
   const vv = visualViewport, fit = () => {
