@@ -18,7 +18,7 @@ const svg = d => {
   const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   p.setAttribute('d', d); s.append(p); return s;
 };
-const I = { back: 'M15 5l-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01', tick: 'M5 12.5l4.5 4.5L19 7.5', into: 'M9 5l7 7-7 7',
+const I = { back: 'M15 5l-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01', tick: 'M5 12.5l4.5 4.5L19 7.5', into: 'M9 5l7 7-7 7', plus: 'M12 6v12M6 12h12', minus: 'M6 12h12',
   gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4' };
 const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
@@ -375,10 +375,16 @@ function resolve(text) {
   const here = getList(view.id) || getList(target);
   if (here) return { list: here, body: text };
   const shops = lists().filter(l => l.type === 'restock');
-  const known = split(text).map(norm).map(t => shops.filter(l => itemsOf(l.id).some(i => itemKey(i) === t)));
+  const known = split(text).map(t => norm(amount(t).t)).map(t => shops.filter(l => itemsOf(l.id).some(i => itemKey(i) === t)));
   if (known.length && known.every(k => k.length === 1 && k[0] === known[0][0])) return { list: known[0][0], body: text };
   return { list: null, body: text, prefix: m && m[1].trim(), rest: m && m[2] };
 }
+/* "milk x2" and "2x milk" say how many. A bare number stays in the name, because of things like "7 Up" and "2% milk". */
+function amount(t) {
+  const m = t.match(/^(?<n>\d{1,3})[x×]\s+(?<t>.+)$/i) || t.match(/^(?<t>.+?)\s+[x×](?<n>\d{1,3})$/i), n = m ? +m.groups.n : 0;
+  return n ? { t: m.groups.t, n } : { t, n: 0 };
+}
+const many = i => i.qty > 1 ? ' ×' + i.qty : '';
 /* Commas inside an address don't separate things. */
 const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).join('').split(/,\s+|,(?=\D)|\n/).map(t => t.replace(/\0/g, ',').trim()).filter(Boolean);
 
@@ -397,19 +403,20 @@ function capture(text, force, pick) {
   const until = untilFor(l), chosen = life || '';
   const isStash = l && l.type === 'stash';
   const parts = isStash ? [r.body] : split(r.body);
-  if (pick) { parts.splice(-1, 1, pick.text); r.body = parts.join(', '); }
-  let already = 0; const kept = [];
-  for (const t of parts) {
+  if (pick) { const { n } = isStash ? { n: 0 } : amount(parts.at(-1)); parts.splice(-1, 1, pick.text); r.body = parts.join(', '); if (n) parts[parts.length - 1] += ' x' + n; }
+  let already = 0; const kept = [], changed = [];   // changed: already there, only how many is new
+  for (const part of parts) {
+    const { t, n } = l && !isStash ? amount(part) : { t: part, n: 0 }, qty = n ? { qty: n } : {};
     const mine = l ? itemsOf(l.id) : [];
     if (l && l.type === 'restock') {
       /* Something archived from this list comes back with its history instead of starting again from nothing. */
       const same = mine.find(i => itemKey(i) === norm(t)) || [...recs.values()].find(i => i.kind === 'item' && i.list === l.id && i.archived && !i.deleted && itemKey(i) === norm(t));
-      if (same) { landed.set(same.id, !!same.archived); if (same.done || same.archived) out.push({ ...same, done: 0, archived: 0 }); else already++; continue; }
+      if (same) { landed.set(same.id, !!same.archived); if (same.done || same.archived) out.push({ ...same, done: 0, archived: 0, ...qty }); else if (n && n !== (same.qty || 1)) changed.push({ ...same, ...qty }); else already++; continue; }
       if (kept.includes(norm(t))) continue;
     }
     const usual = l && l.type === 'kit' && kitItems(l).find(i => norm(i.text) === norm(t));
-    if (usual) { landed.set(usual.id, false); already++; continue; }
-    const more = { ...onceFor(l), until };
+    if (usual) { landed.set(usual.id, false); if (n && n !== (usual.qty || 1)) changed.push({ ...usual, ...qty }); else already++; continue; }
+    const more = { ...onceFor(l), until, ...qty };
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
     if (url) more.names = { [url]: shared[url] };
@@ -418,13 +425,13 @@ function capture(text, force, pick) {
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
   const where = l ? l.name : 'Inbox';
-  if (!out.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
+  if (!out.length && !changed.length) { save([]); toast((parts.length > 1 ? 'Those are' : 'That is') + ' already on ' + where); return render(); }
   for (const o of out) if (o.kind === 'item' && !landed.has(o.id)) landed.set(o.id, true);
   sentOff();
-  const undo = commit([...out.filter(o => o.kind === 'list'), ...ticked(l, out.filter(o => o.kind === 'item'))]);
-  const items = out.filter(o => o.kind === 'item');
+  const undo = commit([...out.filter(o => o.kind === 'list'), ...ticked(l, out.filter(o => o.kind === 'item')), ...changed]);
+  const items = [...out.filter(o => o.kind === 'item'), ...changed];
   const acts = [['Undo', undo]];
-  let msg = (items.length > 1 ? items.length + ' things added to ' : say(items[0]) + ' added to ') + where;
+  let msg = (items.length > 1 ? items.length + ' things added to ' : say(items[0]) + many(items[0]) + (out.length ? ' added to ' : ' on ')) + where;
   if (l && l.type === 'kit' && !l.run && items.some(i => i.once)) msg += ' for next time';
   else if (items.length) msg += stays(items[0].until);
   if (parts.length > 1) acts.unshift(['Keep as one', () => { undo(); commit(ticked(l, [newItem(l ? l.id : null, r.body, { until, ...(items[0].once ? { once: items[0].once } : {}) })])); }]);
@@ -440,7 +447,7 @@ function capture(text, force, pick) {
 function toggle(i) {
   const l = getList(i.list), now = Date.now(), last = lastCheck(i);
   if (l && l.type === 'kit') {
-    if (i.done !== l.run) commit([{ ...i, done: l.run }, check(i, { at: now, got: now })]);
+    if (i.done !== l.run) commit([{ ...i, done: l.run }, check(i, { at: now, got: now, qty: i.qty || 1 })]);
     else commit([{ ...i, done: 0 }, ...(last && last.at >= l.run ? [{ ...last, deleted: true }] : [])]);
     return;
   }
@@ -451,7 +458,8 @@ function toggle(i) {
 }
 /* Unticking on the same day was a slip and doesn't count. Later than that, it was really needed once. */
 const needIt = (i, now) => { const last = lastCheck(i); return i.done ? [{ ...i, done: 0 }, check(i, { at: now })] : [{ ...i, done: now }, ...(last && !last.got && last.at >= dayStart() ? [{ ...last, deleted: true }] : [])]; };
-const gotIt = (i, now) => { const last = lastCheck(i); return i.done ? [{ ...i, done: 0 }, ...(last && last.got ? [{ ...last, got: 0 }] : [])] : [{ ...i, done: now }, last && !last.got ? { ...last, got: now } : check(i, { got: now })]; };
+const gotIt = (i, now) => { const last = lastCheck(i); return i.done ? [{ ...i, done: 0 }, ...(last && last.got ? [{ ...last, got: 0 }] : [])] : [{ ...i, done: now }, last && !last.got ? { ...last, got: now, qty: i.qty || 1 } : check(i, { got: now, qty: i.qty || 1 })]; };
+const setQty = (id, n) => commit([{ ...recs.get(id), qty: Math.min(999, Math.max(1, n)) }]);
 function startKit(l) {
   const run = Date.now();
   commit([{ ...l, run }, ...itemsOf(l.id).filter(i => i.once === 'next').map(i => ({ ...i, once: run }))]);
@@ -485,7 +493,7 @@ function options(text) {
   if (!text.trim()) return null;
   const r = resolve(text), l = r.list;
   if (!l || (r.body === text.trim() && l.id !== view.id && l.id !== target)) return null;
-  const toks = words(l.type === 'stash' ? r.body : split(r.body).pop() || ''), by = new Map();
+  const toks = words(l.type === 'stash' ? r.body : amount(split(r.body).pop() || '').t), by = new Map();
   if (!toks.length) return null;
   const here = new Set((l.type === 'restock' ? openItems(l) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id)).map(itemKey));
   for (const x of lists()) for (const i of x.type === 'kit' ? kitItems(x) : itemsOf(x.id)) {
@@ -533,6 +541,11 @@ let view = { name: 'home', id: null }, drawn = '';
 const aside = () => view.name === 'settings' || view.name === 'archive';   // pages without the box
 const btnIcon = (d, label, fn, k) => el('button', { type: 'button', class: 'icon', 'aria-label': label, onclick: fn, 'data-k': k }, svg(d));
 
+/* How many, on a shopping list. It keeps its place while hidden, so ticking a row doesn't move the others. */
+const stepper = (i, how) => el('span', { class: 'qty' + how },
+  i.qty > 1 && btnIcon(I.minus, 'Fewer ' + say(i), () => setQty(i.id, recs.get(i.id).qty - 1), 'q-' + i.id), i.qty > 1 && el('b', {}, i.qty),
+  btnIcon(I.plus, 'More ' + say(i), () => setQty(i.id, (recs.get(i.id).qty || 1) + 1), 'q+' + i.id));
+
 function itemRow(i, l, opts = {}) {
   const type = l ? l.type : 'inbox';
   const on = type === 'kit' ? !!l.run && i.done === l.run : type === 'restock' && !opts.shop ? !i.done : !!i.done;
@@ -540,7 +553,7 @@ function itemRow(i, l, opts = {}) {
   const struck = on && !(type === 'restock' && !opts.shop);   // ticked as needed is not crossed out
   const tag = i.once ? (idle ? 'next time only' : 'just this time') : opts.tag;
   const linked = urlsIn(i.text).length > 0, k = 't' + i.id;
-  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) ? el('span', { class: 'until' }, untilWords(i.until)) : opts.n ? el('span', { class: 'until' }, opts.n + '×') : null;
+  const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) ? el('span', { class: 'until' }, untilWords(i.until)) : i.qty > 1 && type !== 'restock' ? el('span', { class: 'until' }, '×' + i.qty) : null;
   const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
   const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
   return el('div', { class: `row ${type}${struck ? ' on' : on ? ' want' : ''}`, 'data-r': i.id },
@@ -548,6 +561,7 @@ function itemRow(i, l, opts = {}) {
     linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label, last)
       : idle ? el('button', { type: 'button', class: 'go', onclick: act, 'data-k': k }, label, last)
         : el('button', { ...box, class: 'go', onclick: act }, tick(), label, last),
+    type === 'restock' && stepper(i, struck ? ' got' : on || opts.shop ? '' : ' off'),
     i.photo ? el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(i), onclick: () => editItem(i), 'data-k': 'e' + i.id }, el('img', { src: i.thumb, alt: '' }))
       : btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
@@ -603,7 +617,7 @@ function drawList(l) {
   }
   if (l.type === 'restock') {
     const all = byTimes(l), need = all.filter(i => !i.done);
-    if (!view.shop) return [all.length ? block('', all.map(i => itemRow(i, l, { n: times(i) }))) : el('p', { class: 'hint' }, 'Add what you buy here, with commas between.')];
+    if (!view.shop) return [all.length ? block('', all.map(i => itemRow(i, l))) : el('p', { class: 'hint' }, 'Add what you buy here, with commas between.')];
     /* What was got today stays in its place, crossed out, so a slip is easy to take back. */
     const show = all.filter(i => { const last = lastCheck(i); return !i.done || (last && last.got === i.done && i.done >= dayStart()); });
     if (show.length) out.push(block('', show.map(i => itemRow(i, l, { shop: true }))));
@@ -828,6 +842,9 @@ function editItem(i) {
   const from = getList(i.list) ? i.list : null, gone = away(i) || pastExtra(i);
   let to = from, once = i.once || 0, until = gone ? '' : i.until || '', set = false;
   const text = el('input', { value: i.text, enterKeyHint: 'done' });
+  const qty = el('input', { type: 'number', min: 1, max: 999, inputMode: 'numeric', value: i.qty || 1, 'aria-label': 'Quantity', onfocus: () => qty.select() });
+  const count = () => Math.min(999, Math.max(1, Math.round(+qty.value) || 1)), by = (d, label, name) => el('button', { type: 'button', class: 'btn', 'aria-label': name, onclick: () => qty.value = Math.min(999, Math.max(1, count() + d)) }, svg(label));
+  const amounts = el('div', { class: 'f' }, 'Quantity', el('div', { class: 'number' }, by(-1, I.minus, 'Fewer'), qty, by(1, I.plus, 'More')));
   const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' }), lives = el('div', { class: 'pick' }), stay = el('div', { class: 'f' }, 'How long it stays', lives);
   const b = (label, on, fn) => el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { fn(); draw(); } }, label);
   const draw = () => {
@@ -835,7 +852,7 @@ function editItem(i) {
     /* A note for today that is filed under a list is worth keeping, unless a day was picked here. */
     const move = id => () => { to = id; if (!set) until = to === from && !gone ? i.until || '' : ''; };
     pick.replaceChildren(b('Inbox', !to, move(null)), ...lists().map(x => b(x.name, to === x.id, move(x.id))));
-    stay.hidden = !canExpire(l);
+    stay.hidden = !canExpire(l); amounts.hidden = !l;
     const last = v => { until = v; set = true; };
     lives.replaceChildren(...LIVES().map(([t, d]) => b(t, until === d, () => last(d))), dateButton(until, '', v => { last(v); draw(); }));
     often.hidden = !l || l.type !== 'kit';
@@ -844,11 +861,11 @@ function editItem(i) {
   draw();
   const store = more => {
     const l = getList(to), moved = to !== from;
-    const undo = commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, until: canExpire(l) ? until : '', ...(moved || gone ? { done: 0, archived: 0 } : {}), ...more }]);
+    const undo = commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, qty: count(), once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, until: canExpire(l) ? until : '', ...(moved || gone ? { done: 0, archived: 0 } : {}), ...more }]);
     sheet.close(); if (gone) toast(say(recs.get(i.id)) + ' is back in ' + (l ? l.name : 'Inbox'), [['Undo', undo]]);
   };
   openSheet(el('form', { onsubmit: e => { e.preventDefault(); store(); } },
-    pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, el('div', { class: 'f' }, 'List', pick, often), stay,
+    pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, amounts, el('div', { class: 'f' }, 'List', pick, often), stay,
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, gone ? 'Restore' : 'Save'),
       !gone && el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
       !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, 'Archive'))));
@@ -1048,7 +1065,7 @@ function drawSettings(code = '') {
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
   out.push(el('section', {}, el('h2', {}, 'Backup'), el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own. An exported file has your notes and small previews, not the full photos.'),
     el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file)));
-  out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
+  out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“milk x2” or “2x milk” on a shopping list or checklist sets how many.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
 }
 /* iOS only installs a Shortcut file that was signed on a Mac, so this one is made by hand. The address holds a key that can only add. */
