@@ -385,7 +385,8 @@ const split = s => pieces(s).map(p => p.url ? p.url.replace(/,/g, '\0') : p).joi
 const onceFor = l => l && l.type === 'kit' && !(view.id === l.id && (kitMode || (l.run ? 'once' : 'always')) === 'always') ? { once: l.run || 'next' } : {};
 const shared = {};      // titles that came along with a shared address
 const stays = until => !until ? '' : until === dayPlus(0) ? ' for today' : ' until ' + dateWords(asDate(until));
-function capture(text, force) {
+/* 'pick' is an existing item tapped while typing: it takes the place of the last thing typed. */
+function capture(text, force, pick) {
   if (!text.trim()) return;
   $('box').value = '';
   let r = force ? { list: force, body: (x => x.list === force ? x.body : text.trim())(resolve(text)) } : resolve(text);
@@ -395,6 +396,7 @@ function capture(text, force) {
   const until = untilFor(l), chosen = life || '';
   const isStash = l && l.type === 'stash';
   const parts = isStash ? [r.body] : split(r.body);
+  if (pick) { parts.splice(-1, 1, pick.text); r.body = parts.join(', '); }
   let already = 0; const kept = [];
   for (const t of parts) {
     const mine = l ? itemsOf(l.id) : [];
@@ -409,6 +411,7 @@ function capture(text, force) {
     kept.push(norm(t));
     const url = urlsIn(t).find(u => shared[u]);
     if (url) more.names = { [url]: shared[url] };
+    if (pick && pick.names && t === pick.text) more.names = pick.names;
     out.push(newItem(l ? l.id : null, t, more));
   }
   if (l) meta.recent = [l.id, ...meta.recent.filter(x => x !== l.id)].slice(0, 20);
@@ -473,6 +476,32 @@ function matches(text) {
   const put = r => r.kind === 'item' && r.done ? 1 : 0;
   return found.sort((a, b) => put(a) - put(b)).slice(0, 12);
 }
+/* While adding to a list: things already on any list, to add with a tap. What is open on this list is left to Found. */
+function options(text) {
+  if (!text.trim()) return null;
+  const r = resolve(text), l = r.list;
+  if (!l || (r.body === text.trim() && l.id !== view.id && l.id !== target)) return null;
+  const toks = words(l.type === 'stash' ? r.body : split(r.body).pop() || ''), by = new Map();
+  if (!toks.length) return null;
+  const here = new Set((l.type === 'restock' ? openItems(l) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id)).map(itemKey));
+  for (const x of lists()) for (const i of x.type === 'kit' ? kitItems(x) : itemsOf(x.id)) {
+    const k = itemKey(i);
+    if (i.photo || here.has(k) || !toks.every(t => has(findKey(i), t))) continue;
+    const o = by.get(k) || { i, n: 0, on: [], key: k };
+    o.n += times(i); if (!o.on.includes(x.name)) o.on.push(x.name); by.set(k, o);
+  }
+  const starts = o => o.key.startsWith(toks.join(' ')) ? 1 : 0;
+  const all = [...by.values()].sort((a, b) => starts(b) - starts(a) || b.n - a.n || a.key.length - b.key.length).slice(0, 8);
+  return all.length ? { l, all } : null;
+}
+const optionRow = (l, o) => el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', 'data-k': 'o' + o.i.id,
+  onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); },
+  onclick: () => { capture($('box').value, l, o.i); $('box').focus(); } }, el('span', {}, pretty(o.i), el('small', {}, o.on.join(', ')))));
+function results() {
+  const text = $('box').value, add = options(text), keys = new Set(add ? add.all.map(o => o.key) : []);
+  const found = matches(text).filter(r => r.kind !== 'item' || !keys.has(itemKey(r)));
+  return [add && block('Add to ' + add.l.name, add.all.map(o => optionRow(add.l, o))), found.length > 0 && block('Found', found.map(matchRow))].filter(Boolean);
+}
 function openMatch(r) {
   $('box').value = '';
   if (r.kind === 'group') { if (view.group === r.id) route(); else location.hash = '#/g/' + r.id; return; }
@@ -489,8 +518,8 @@ const matchRow = r => {
     r.thumb && el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(r), onclick: () => editItem(r) }, el('img', { src: r.thumb, alt: '' })));
 };
 function typed() {
-  const main = $('main'), found = matches($('box').value);
-  if (found.length) { main.replaceChildren(block('Found', found.map(matchRow))); main.scrollTop = 0; finding = true; }
+  const main = $('main'), found = results();
+  if (found.length) { main.replaceChildren(...found); main.scrollTop = 0; finding = true; }
   else if (finding) return render();
   drawChips();
 }
@@ -652,9 +681,9 @@ function render() {
   drawTop(); drawn = dayNow();
   if (view.name === 'archive') fillArchive();
   else if (view.name !== 'settings') {
-    const found = matches($('box').value);
+    const found = results();
     finding = found.length > 0;
-    main.replaceChildren(...(finding ? [block('Found', found.map(matchRow))] : view.id ? drawList(getList(view.id)) : view.group ? drawGroup(recs.get(view.group)) : drawHome()));
+    main.replaceChildren(...(finding ? found : view.id ? drawList(getList(view.id)) : view.group ? drawGroup(recs.get(view.group)) : drawHome()));
   }
   $('dock').hidden = aside();
   drawChips(); main.scrollTop = y;

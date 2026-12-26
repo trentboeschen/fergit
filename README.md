@@ -12,6 +12,8 @@ Lists can sit in a category, such as Shopping > Costco. Set it when you make a l
 
 On a shopping list, tick what you need, then tap To get for only those and check them off as you go. Every check-off is saved as its own record with its time, so the counts and the order cover all time and all your devices. Unticking on the same day takes the count back.
 
+While you type on a list, things already on any of your lists show up to add with a tap. The same works after a list's name (`costco: cof`) or with its chip picked.
+
 The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
 
 A new note in the Inbox is for today: it moves to the archive at 4 the next morning. Tap Keep after saving to make it stay. While typing, tap the Today chip for a few days, a week or a date. To change it later, tap the three dots on the note. Ideas and photos stay unless you give them a day, and so does anything sent by a Shortcut or script.
