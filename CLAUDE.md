@@ -32,7 +32,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
 
 ## When changing things
-- The icon is drawn in `icons/icon.svg`, with a smaller drawing in `icons/maskable.svg` for Android's crop. The PNGs are renders of them: `512`, `192` (rounded corners, clear outside), `apple` (180, square) and `maskable` (512, square). Render them again after an edit.
+- The icon is drawn in `icons/icon.svg`, with a smaller drawing in `icons/maskable.svg` for Android's crop. The PNGs are renders of them: `quill-512`, `quill-192` (rounded corners, clear outside), `quill-apple` (180, square) and `quill-maskable` (512, square). After an edit, render them under new names and change those in `index.html`, `manifest.webmanifest` and `sw.js`: phones and browsers can keep an old icon for as long as its address stays the same.
 - Add a new front end file to `FILES` in `sw.js`. There is no version to bump: devices compare the files themselves.
 - Run `python3 tests/e2e.py`.
 
