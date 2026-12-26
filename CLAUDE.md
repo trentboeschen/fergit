@@ -23,6 +23,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - The one box saves and finds: `matches()` shows results while typing, and Enter always saves. When the text is going to a list, `options()` puts items from every list above them, and tapping one adds it with `capture(text, list, pick)`.
 - Motion: `render()` draws the final page first, then `showChange()` compares it with the old one by the `data-r` names and plays the difference over it. A row that left stays in the page as an `inert` copy until it has closed. Give a new kind of row or section a `data-r`, unique within its parent. With motion off only the color flash is left.
 - `look.js` runs before the first paint and puts `dark` and `still` on `<html>`, from Settings or else from the device. Style with those classes and check `look.still`, not the media queries. The choices are in `localStorage` as `look-mode` and `look-motion`, per device and not synced.
+- Updates: the app opens from the cache, and `sw.js` compares `FILES` with the server on each launch and return. If any changed, `startAgain()` reloads before the first tap or once the app is hidden, never over `unfinished()` work. Wrap new async work that a reload would lose in `hold()`.
 - Links: `item.text` keeps the full address and `pretty()` draws it as a name. `nameLinks()` asks the server for page titles after a sync and keeps them in `item.names`, where `''` means tried and none.
 - Photos: an item with `photo` (its size), `thumb` (a small data URL) and `words` (the text in it). The JPEG is in its own IndexedDB, `fergit-photos`, and on the server as `data/photo-<id>.jpg`. `movePhotos()` sends and fetches them after a sync.
 - A web page can't call Apple's text recognition. The photo sheet shows a real, selectable `<img>` so Live Text works on it, and the text is pasted into `words`.
@@ -31,8 +32,8 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - The IndexedDB name stays `remember`, the app's first name, so existing devices keep their lists.
 
 ## When changing things
-- The icon is drawn in `icons/icon.svg`, with a smaller fish in `icons/maskable.svg` for Android's crop. The PNGs are renders of them: `512`, `192` (rounded corners, clear outside), `apple` (180, square) and `maskable` (512, square). Render them again after an edit.
-- Bump `VERSION` in `sw.js` or installed devices keep the old files.
+- The icon is drawn in `icons/icon.svg`, with a smaller drawing in `icons/maskable.svg` for Android's crop. The PNGs are renders of them: `512`, `192` (rounded corners, clear outside), `apple` (180, square) and `maskable` (512, square). Render them again after an edit.
+- Add a new front end file to `FILES` in `sw.js`. There is no version to bump: devices compare the files themselves.
 - Run `python3 tests/e2e.py`.
 
 ## Not built yet

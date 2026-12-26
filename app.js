@@ -90,13 +90,13 @@ const readAll = store => new Promise((ok, no) => {
 });
 function save(list) {
   if (!idb) return Promise.resolve();
-  return new Promise(ok => {
+  return hold(new Promise(ok => {
     const t = idb.transaction(['recs', 'meta'], 'readwrite');
     for (const r of list) t.objectStore('recs').put(r);
     for (const k in meta) t.objectStore('meta').put(meta[k], k);
     t.oncomplete = () => { tab && tab.postMessage(1); ok(); };
     t.onerror = t.onabort = () => { toast('This device could not save that. Is its storage full?'); ok(); };
-  });
+  }));
 }
 async function load() {
   for (const [k, v] of await readAll('meta')) meta[k] = v;
@@ -993,6 +993,40 @@ setInterval(newDay, 20000);
 document.addEventListener('visibilitychange', () => { newDay(); touched = Date.now(); sync(); });
 addEventListener('online', sync); addEventListener('focus', sync);
 
+/* ---------- new app files: sw.js fetches them in the background, and starting again shows them ----------
+   That happens before the first tap after opening the app, or else once it's out of sight, and never over unfinished work. */
+let stale = false, idle = true, choosing = false, holds = 0;
+/* Work that starting again would cut off. */
+function hold(p) { holds++; return p.finally(() => holds--); }
+const unfinished = () => holds || choosing || sheet.open || !$('toast').hidden || $('app').classList.contains('typing')
+  || [...document.querySelectorAll('input, textarea')].some(n => !['file', 'checkbox', 'radio'].includes(n.type) && n.value !== n.defaultValue);
+function startAgain() {
+  if (!stale || !(idle || document.hidden) || unfinished()) return;
+  try {
+    /* A host that changes the files on every request would keep this going round. */
+    if (Date.now() - Number(sessionStorage.getItem('renewed')) < 60000) return;
+    sessionStorage.setItem('renewed', Date.now());
+  } catch { return; }
+  /* A letter typed at the last moment and the place on the page come along. */
+  addEventListener('pagehide', () => sessionStorage.setItem('carry', JSON.stringify([$('box').value, $('main').scrollTop])));
+  location.reload();
+}
+function carried() {
+  try {
+    const [text, y] = JSON.parse(sessionStorage.getItem('carry')) || ['', 0]; sessionStorage.removeItem('carry');
+    if (text) { $('box').value = text; typed(); $('box').focus(); } else $('main').scrollTop = y;
+  } catch { /* storage is blocked */ }
+}
+for (const what of ['pointerdown', 'keydown', 'input']) addEventListener(what, () => { idle = false; if (what === 'pointerdown') choosing = false; }, { capture: true, passive: true });
+/* The camera or file picker can hide the app while it's open. */
+addEventListener('click', e => { if (e.target.type === 'file') choosing = true; }, true);
+for (const what of ['change', 'cancel']) addEventListener(what, e => { if (e.target.type === 'file') choosing = false; }, true);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', e => { stale = e.data.changed > performance.timeOrigin; startAgain(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { idle = true; checkFiles(); } startAgain(); });
+}
+const checkFiles = () => navigator.serviceWorker.ready.then(r => { r.active.postMessage('check'); return r.update(); }).catch(() => {});
+
 /* ---------- archive: everything checked off, expired or put away. Only here, never in the box's results ---------- */
 let dig = '', digAll = false, fillArchive = () => {};
 const withList = l => [...recs.values()].filter(i => i.kind === 'item' && !i.deleted && i.list === l.id && i.archived === l.archived);
@@ -1143,13 +1177,13 @@ $('dock').addEventListener('submit', e => { e.preventDefault();
   capture($('box').value); $('box').focus();
 });
 $('snap').addEventListener('click', () => $('shot').click());
-$('shot').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; addPhotos(files); });
+$('shot').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; hold(addPhotos(files)); });
 /* iOS only shows pressed styles when something listens for touches. */
 document.addEventListener('touchstart', () => {}, { passive: true });
 $('box').addEventListener('input', typed);
 $('box').addEventListener('paste', e => {
   const t = e.clipboardData.getData('text'), pictures = [...e.clipboardData.files].filter(f => f.type.startsWith('image/'));
-  if (!t && pictures.length) { e.preventDefault(); return addPhotos(pictures); }
+  if (!t && pictures.length) { e.preventDefault(); return hold(addPhotos(pictures)); }
   if (!/\n/.test(t.trim())) return;
   e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); typed();
 });
@@ -1188,10 +1222,10 @@ if (tab) tab.onmessage = async () => { await load(); render(); };
   if (bare) shared[link] = title.trim().slice(0, 200);
   const given = bare ? link : [...new Set([title, p.get('text'), p.get('url')].filter(Boolean))].join(' ').replace(/\s*\n\s*/g, ' ');
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
-  route();
+  route(); carried();
   if (given) { $('box').value = given; typed(); }
   if (view.name === 'home' && !lists().some(l => l.run)) $('box').focus();
   sync();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(checkFiles, () => {});
 })();

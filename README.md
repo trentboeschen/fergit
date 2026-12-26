@@ -46,7 +46,7 @@ On iPhone or iPad, add the app to the Home Screen first and pair inside it. Safa
 
 ## Updating
 
-Upload the new files, but keep your own `config.php` and `data` folder. Change `VERSION` in `sw.js` with every release, or devices keep the old copy.
+Upload the new files, but keep your own `config.php` and `data` folder. Each device looks for changed files in the background when you open the app or come back to it. It switches to them by itself, before your first tap or once you leave the app, so it never interrupts you.
 
 ## Backups
 
