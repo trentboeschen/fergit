@@ -59,3 +59,5 @@ Photos are single files, `data/photo-*.jpg`. They aren't in the daily copies or 
 `pip install playwright && playwright install chromium`, then `python3 tests/e2e.py`. It runs against a temporary copy with its own PHP server.
 
 `qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT licence.
+
+`lucide.js` holds the icons, from [Lucide](https://lucide.dev), ISC licence (some are MIT, from Feather). The full notice is in the file.

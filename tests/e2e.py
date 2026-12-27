@@ -1,6 +1,6 @@
 """End-to-end check: two simulated devices, pairing, sync, offline, undo, backups."""
 from playwright.sync_api import sync_playwright
-import atexit,glob,http.server,json,os,shutil,subprocess,sys,tempfile,threading,time,urllib.error,urllib.request
+import atexit,glob,http.server,json,os,re,shutil,subprocess,sys,tempfile,threading,time,urllib.error,urllib.request
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T=tempfile.mkdtemp(); S=T+'/app'; bad=[]
 shutil.copytree(ROOT,S,ignore=shutil.ignore_patterns('.git','tests','config.php','*.sqlite','.lock'))
@@ -304,9 +304,14 @@ with sync_playwright() as p:
         L.click('[aria-label=Back]'); L.click('text="New list"'); ck('sheet motion '+motion,L.evaluate("getComputedStyle(sheet).animationName")==('rise' if motion=='On' else 'none')); L.keyboard.press('Escape'); L.click('[aria-label=Settings]')
         for what in('mode','motion'): pick(L,what,'Same as device')
         ck('back to the device',now(L)==[dark]*3+[calm] and L.evaluate('localStorage.length')==0); L.emulate_media(color_scheme='light' if dark else 'dark'); till(L,lambda:now(L)[:3]==[not dark]*3); ck('device change shows without a reload',True); cl.close()
+    # every icon asked for by name is in lucide.js, and nothing in it is unused
+    code=open(S+'/app.js').read(); have=set(b.new_page().evaluate("src=>{Function(src)();return Object.keys(LUCIDE)}",open(S+'/lucide.js').read()))
+    ck('icons all there '+str([x for x in re.findall(r"(?:\bicon|btnIcon)\('([\w-]+)'",code) if x not in have] or ''),all(x in have for x in re.findall(r"(?:\bicon|btnIcon)\('([\w-]+)'",code)))
+    ck('icons all used '+str([x for x in have if "'"+x+"'" not in code] or ''),all("'"+x+"'" in code for x in have))
+    ck('icons are drawn',A.locator('svg.i').count()>5 and A.locator('svg.i:not(:has(*))').count()==0)
     # new files on the server reach an open app by themselves, but never in the middle of something
     cu=b.new_context(reduced_motion='reduce',**ph); N=cu.new_page(); N.on('pageerror',lambda e:errs.append(str(e))); N.goto(U); N.wait_for_selector('.rows'); N.evaluate('navigator.serviceWorker.ready.then(()=>1)')
-    till(N,lambda:N.evaluate("caches.open('fergit-files').then(c=>c.keys()).then(k=>k.length)")==9 and N.evaluate('!!navigator.serviceWorker.controller'))
+    till(N,lambda:N.evaluate("caches.open('fergit-files').then(c=>c.keys()).then(k=>k.length)")==10 and N.evaluate('!!navigator.serviceWorker.controller'))
     src=open(S+'/app.js').read()
     def ver():
         try: return N.evaluate('window.ver||0')

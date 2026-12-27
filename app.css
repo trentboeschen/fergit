@@ -25,7 +25,9 @@ button { color: inherit; background: none; border: 0; padding: 0; cursor: pointe
 #top h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
 #top.sub { padding-left: 6px; }
 .icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--soft); flex: none; }
-.icon svg, #add svg, #snap svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* A Lucide icon. Next to words in a button it is a little smaller. */
+.i { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+:is(.btn, .chip, .pick, .sync, h2) .i { width: 18px; height: 18px; margin-right: 7px; vertical-align: -3px; }
 .sync { font-size: 14px; color: var(--soft); padding: 10px 6px; }
 .sync.off { color: var(--bad); }
 
@@ -48,7 +50,7 @@ h2 button, h2 .note { margin-left: auto; }
 .row .go:active { background: var(--line); }
 .row .pad { padding-right: 16px; }
 .count { margin-left: auto; padding-right: 12px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.count svg { width: 18px; height: 18px; margin: 0 0 -3px 8px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.count svg { width: 18px; height: 18px; margin: 0 0 -3px 8px; }
 
 .qty { flex: none; display: flex; align-items: center; }
 .qty .icon { width: 40px; color: var(--ink); } .qty svg { width: 20px; height: 20px; }
@@ -61,14 +63,12 @@ h2 button, h2 .note { margin-left: auto; }
 
 /* The box shape says what checking does: square comes back next time, round is put away. */
 .tick { flex: none; width: 26px; height: 26px; border: 2px solid var(--c); display: grid; place-items: center; }
-.tick svg { width: 18px; height: 18px; fill: none; stroke: var(--card); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
+.tick svg { width: 18px; height: 18px; stroke: var(--card); stroke-width: 3; opacity: 0; }
 .kit .tick, .restock .tick { border-radius: 8px; } .stash .tick, .inbox .tick { border-radius: 50%; }
 .on .tick, .want .tick { background: var(--c); } .on .tick svg, .want .tick svg { opacity: 1; }
 .on .label { color: var(--soft); text-decoration: line-through; }
 .kit { --c: var(--kit); } .stash { --c: var(--stash); } .restock { --c: var(--restock); } .inbox { --c: var(--inbox); }
-.mark { flex: none; width: 12px; height: 12px; background: var(--c); border-radius: 50%; }
-.mark.inbox { background: var(--inbox); }
-.mark.kit { border-radius: 3px; } .mark.restock { background: none; border: 3px solid var(--c); }
+.mark { width: 22px; height: 22px; color: var(--c, var(--soft)); }
 .tag { font-size: 14px; color: var(--soft); }
 
 .btn { min-height: 44px; padding: 8px 18px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); font-weight: 600; }
@@ -90,7 +90,7 @@ summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650;
 .chip { flex: none; min-height: 40px; padding: 6px 14px; border: 1px solid var(--dock-line); border-radius: 20px; font-size: 16px; color: var(--dock-ink); white-space: nowrap; }
 .chip.on { background: var(--sun); border-color: var(--sun); color: var(--sun-ink); font-weight: 600; }
 .chip.short { padding: 6px 10px; }
-.chip.life::after { content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 1px 3px 9px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.chip.life .i:last-child { margin: 0 -4px 0 4px; }
 .date { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
 .date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .date:focus-within { outline: 3px solid var(--sun); outline-offset: 2px; }
@@ -113,7 +113,7 @@ label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 60
 .f .number input:not([type=checkbox]) { width: 88px; margin: 0; text-align: center; -moz-appearance: textfield; appearance: textfield; }
 .number input::-webkit-inner-spin-button { display: none; }
 .f .number .btn { margin: 0; width: 52px; padding: 0; display: grid; place-items: center; }
-.number svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.number .btn .i { width: 22px; height: 22px; margin: 0; }
 .f textarea { display: block; width: 100%; margin-top: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); resize: vertical; }
 .f .btn { margin-top: 8px; color: var(--ink); }
 .photo { max-height: 55dvh; margin: 0 0 14px; overflow: auto; border-radius: 12px; background: var(--line); outline: none; }
@@ -129,12 +129,11 @@ label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 60
 .types button { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
 .types button.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .types small { display: block; color: var(--soft); font-size: 14px; }
-.acts { display: flex; gap: 8px; flex-wrap: wrap; } .acts .end { margin-left: auto; } .acts.after { margin-top: 16px; }
+.acts { display: flex; gap: 8px; flex-wrap: wrap; } .acts .btn { padding: 8px 16px; } .acts .end { margin-left: auto; } .acts.after { margin-top: 16px; }
 .code { font: 700 30px/1.2 var(--sans); font-variant-numeric: tabular-nums; letter-spacing: .08em; text-align: center; margin: 12px 0; }
 .qr { display: block; width: 210px; height: 210px; margin: 0 auto; background: #fff; border-radius: 12px; }
 h2 .plain, h2 button { font-weight: 650; color: var(--ink); min-height: 32px; }
 h2 .plain { margin-left: 0; font-size: 20px; }
-.row > .icon svg, #top .icon:last-child svg { stroke-width: 2.6; }
 /* A long sheet scrolls under its buttons, so Save is always in reach. */
 dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
 
