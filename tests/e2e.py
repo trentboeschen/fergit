@@ -1,5 +1,5 @@
 """End-to-end check: two simulated devices, pairing, sync, offline, undo, backups."""
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Page,sync_playwright
 import atexit,glob,http.server,json,os,re,shutil,subprocess,sys,tempfile,threading,time,urllib.error,urllib.request
 ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T=tempfile.mkdtemp(); S=T+'/app'; bad=[]
@@ -22,6 +22,12 @@ def raw(do,b,t=''):
     r=urllib.request.Request(U+'api/index.php?do='+do,json.dumps(b).encode(),{'X-Device-Token':t})
     try: return 200,json.load(urllib.request.urlopen(r))
     except urllib.error.HTTPError as e: return e.code,json.load(e)
+def fill(g,q,t,**k):   # as a person would: the quill first, when the box is put away
+    if q=='#box':
+        g.wait_for_timeout(30)   # the tap before may just be closing it
+        if g.locator('#quill').is_visible(): g.click('#quill')
+    return real_fill(g,q,t,**k)
+real_fill,Page.fill=Page.fill,fill
 def ck(n,c):
     print('PASS' if c else 'FAIL',n)
     if not c: bad.append(n)
@@ -240,9 +246,9 @@ with sync_playwright() as p:
     # quantities
     q=lambda t:D.evaluate("t=>[...recs.values()].find(r=>r.kind==='item'&&r.text===t).qty||1",t); N=lambda t:D.locator('.row:has-text("%s") .qty b'%t).inner_text() if D.locator('.row:has-text("%s") .qty b'%t).is_visible() else ''
     ck('plus only on what is ticked',D.locator('[aria-label="More coffee"]').is_visible() and not D.locator('[aria-label="More eggs"]').is_visible())
-    h=D.evaluate("$('main').scrollHeight+'|'+[...document.querySelectorAll('.row')].map(r=>r.offsetTop)"); D.click('[aria-label="More coffee"]'); D.click('[aria-label="More coffee"]'); D.wait_for_timeout(30)
+    h=D.evaluate("$('main').lastElementChild.offsetHeight+'|'+[...document.querySelectorAll('.row')].map(r=>r.offsetTop)"); D.click('[aria-label="More coffee"]'); D.click('[aria-label="More coffee"]'); D.wait_for_timeout(30)
     ck('three coffees, still one check',N('coffee')=='3' and q('coffee')==3 and count('coffee')==5 and 'coffee on' in order(D)); D.click('[aria-label="Fewer coffee"]'); D.wait_for_timeout(30); ck('one fewer',N('coffee')=='2')
-    ck('rows stay put',D.evaluate("$('main').scrollHeight+'|'+[...document.querySelectorAll('.row')].map(r=>r.offsetTop)")==h); snap('qty')
+    ck('rows stay put',D.evaluate("$('main').lastElementChild.offsetHeight+'|'+[...document.querySelectorAll('.row')].map(r=>r.offsetTop)")==h); snap('qty')
     D.click('.chip:has-text("To get")'); D.wait_for_timeout(30); ck('shown in to get',N('coffee')=='2'); snap('qtyget'); tap('coffee'); ck('got keeps the number, not the buttons',N('coffee')=='2' and not D.locator('[aria-label="More coffee"]').is_visible())
     ck('purchase knows how many',D.evaluate("lastCheck([...recs.values()].find(r=>r.text==='coffee')).qty")==2); tap('coffee'); D.click('.chip:has-text("All items")')
     add(D,'coffee x4'); ck('typed amount changes it',q('coffee')==4 and count('coffee')==5 and 'coffee ×4 on Costco' in D.inner_text('#toast')); add(D,'2x Butter, 7 Up, 2x4 lumber, Pens X3')
@@ -305,6 +311,17 @@ with sync_playwright() as p:
     M.click('[aria-label=Back]'); M.wait_for_selector('.was.over'); M.fill('#box','quick note'); M.press('#box','Enter'); ck('typing works while it turns',live('quick note')==1); rest(); ck('box is back',left()==0 and M.evaluate("!dock.hidden&&!dock.inert"))
     for n in range(4): M.evaluate("n=>location.hash=n%2?'#/':'#/settings'",n); M.wait_for_timeout(40)
     rest(); ck('fast turns end clean',left()==0 and not M.evaluate("dock.hidden||dock.inert") and M.inner_text('#top h1')=='Fergit' and M.evaluate("app.scrollLeft")==0)
+    # the quill opens the box, which goes away again once it is empty and left
+    shown=lambda:M.evaluate("['box','add','quill'].map(i=>!!$(i).offsetWidth).join()"); shut='false,false,true'; opened='true,true,false'; at=lambda:M.evaluate('document.activeElement.id'); bits=lambda:M.locator('.paper,.pen,.above,.opening').count()
+    M.reload(); M.wait_for_selector('.rows'); ck('only the quill at first',shown()==shut and at()!='box')
+    slow(True); M.click('#quill'); ck('quill opens the box at once',shown()==opened and at()=='box' and bits()==3); M.keyboard.type('zebra'); ck('typing works while it opens',M.input_value('#box')=='zebra'); slow(False); rest(); ck('opened clean',bits()==0)
+    M.click('#top h1'); M.wait_for_timeout(60); ck('text keeps it open',shown()==opened); M.press('#box','Enter'); ck('stays open for the next one',shown()==opened and at()=='box' and live('zebra')==1); rest()
+    M.evaluate('main.scrollTop=9999'); last=M.locator('.inbox.row [role=checkbox]').last; said=last.inner_text().split('\n')[0]; last.click(); M.wait_for_timeout(60); ck('the tap that closes it still counts',shown()==shut and live(said)==0); rest(); ck('closed clean',bits()==0)
+    M.click('#quill'); M.press('#box','Enter'); M.wait_for_timeout(60); ck('done with nothing typed closes it',shown()==shut)
+    M.click('#quill'); M.keyboard.type('zz'); M.keyboard.press('Escape'); ck('escape clears first',shown()==opened and M.input_value('#box')==''); M.keyboard.press('Escape'); ck('then closes',shown()==shut and at()=='quill')
+    M.keyboard.type('q'); ck('typing anywhere opens it',shown()==opened and M.input_value('#box')=='q'); M.keyboard.press('Escape'); M.keyboard.press('Escape')
+    M.click('.chip:text-is("Groceries")'); ck('a list chip opens it for that list',shown()==opened and M.locator('.chip.on').inner_text()=='Groceries')
+    M.evaluate("for(let n=0;n<7;n++)unfold(!isOpen())"); rest(); ck('fast switching ends clean',bits()==0 and shown()==shut)
     M.wait_for_timeout(800); M.evaluate("Object.defineProperty(PopStateEvent.prototype,'hasUAVisualTransition',{get:()=>true})"); M.evaluate("location.hash='#/settings'"); M.wait_for_selector('h1:text-is("Settings")'); ck('a swipe is not moved twice',left()==0)
     # look and motion: follow the device until forced, from the first paint on, and tell other tabs
     for scheme,reduce,mode,motion in(('light','no-preference','Dark','Off'),('dark','reduce','Light','On')):

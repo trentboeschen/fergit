@@ -534,6 +534,7 @@ function typed() {
   const main = $('main'), found = results();
   if (found.length) { main.replaceChildren(...found); main.scrollTop = 0; finding = true; }
   else if (finding) return render();
+  if ($('box').value) unfold(true);
   drawChips();
 }
 
@@ -687,7 +688,7 @@ function drawChips() {
     + (x.type === 'kit' && x.run ? 1e4 : 0) + (view.group && x.group === view.group ? 1e3 : 0) + (meta.recent.includes(x.id) ? 100 - meta.recent.indexOf(x.id) : 0);
   const chips = lists().map(x => [score(x), x]).sort((a, b) => b[0] - a[0]).slice(0, 12).map(([, x]) => chip(x.name, r.list === x, () => {
     if ($('box').value.trim()) capture($('box').value, x);
-    else { target = target === x.id ? null : x.id; drawChips(); $('box').focus(); }
+    else { target = target === x.id ? null : x.id; drawChips(); if (target || isOpen()) pickUp(); }
   }));
   if (r.make) chips.unshift(chip('New: ' + r.make, true, () => capture($('box').value)));
   if (timed) chips.unshift(lifeChip(to));
@@ -817,6 +818,52 @@ function turnPage(old) {
     if (d > 0) go(dock, { clipPath: `inset(${d}px 0 0)` }, { clipPath: 'inset(0 0 0)' });
     if (d < 0) go(copy('was-dock', dock.offsetTop + d, 2 - d, []), up, { transform: `translateY(${-d}px)` });
   }
+}
+/* ---------- the box: a quill until there is something to write ---------- */
+let pressing = false;
+const isOpen = () => $('dock').classList.contains('open');
+/* The focus comes in the same tap, or iOS keeps its keyboard down. */
+function pickUp() { unfold(true); $('box').focus(); }
+/* Only an empty box goes away, and not while it or something next to it is in use from the keyboard. */
+function putAway() {
+  const box = $('box'), at = document.activeElement;
+  if (pressing || !isOpen() || at === box || box.value.trim() || ($('dock').contains(at) && at.matches(':focus-visible'))) return;
+  box.value = ''; unfold(false);
+}
+/* The quill's button stretches into the box, and the quill glides to where the writing starts. Putting it away is the reverse. */
+let folding = [];
+function unfold(open) {
+  const dock = $('dock'), old = dock.offsetHeight;
+  if (open === isOpen()) return;
+  for (const end of folding) end();
+  folding = [];
+  dock.classList.toggle('open', open);
+  if (!moves() || dock.hidden || dock.inert) return;
+  const field = dock.querySelector('.field'), box = $('box'), d = dock.offsetHeight - old, wide = dock.clientWidth - 24, css = getComputedStyle(dock);
+  const go = (n, from, to, ms = 280) => { const a = n.animate(open ? [from, to] : [to, from], { duration: ms, easing: GLIDE, fill: 'backwards' }); folding.push(() => a.cancel()); return a; };
+  const lay = (cls, y, ...kids) => { const n = el('div', { class: cls, inert: true, 'aria-hidden': 'true' }, ...kids); n.style.top = y + 'px'; dock.insertBefore(n, field); folding.push(() => n.remove()); return n; };
+  const color = name => css.getPropertyValue(name).trim(), y = field.offsetTop, h = Math.abs(d);
+  const button = `inset(0 0 0 ${wide - 52}px round 14px)`, sheet = 'inset(0 112px 0 0 round 14px)';   // 112: the camera, the arrow and their gaps
+  const paper = lay('paper', y), pen = lay('pen', y, $('quill').firstElementChild.cloneNode(true));
+  pen.style.left = open ? '12px' : wide - 40 + 'px';
+  const far = wide - 52, off = open ? 0 : -far;
+  go(paper, { clipPath: button, backgroundColor: color('--sun') }, { clipPath: sheet, backgroundColor: color('--card') }).onfinish = () => { for (const end of folding) end(); folding = []; };
+  go(pen, { transform: `translateX(${off + far}px)`, color: color('--sun-ink') }, { transform: `translateX(${off}px) rotate(-24deg)`, color: color('--soft') });
+  pen.animate(open ? [{ opacity: 1 }, { opacity: 1, offset: .55 }, { opacity: 0 }] : [{ opacity: 0 }, { opacity: 1, offset: .3 }, { opacity: 1 }], { duration: 280, fill: 'both' });
+  go($('snap'), { opacity: .2 }, { opacity: 1 });
+  if (open) {
+    /* The text is never covered: only as much of the box shows as there is paper under it. */
+    go(box, { clipPath: `inset(-6px -120px -6px ${far}px)`, backgroundColor: 'transparent' }, { clipPath: 'inset(-6px -120px -6px 0)', backgroundColor: 'transparent' });
+    box.animate([{ outlineColor: 'transparent' }, { outlineColor: 'transparent', offset: .6 }, {}], 280);
+    box.classList.add('opening'); folding.push(() => box.classList.remove('opening'));   // the hint waits for the quill to land
+    go($('add').firstElementChild, { transform: 'translateY(38px)' }, { transform: 'none' });
+    go(dock, { clipPath: `inset(${h}px 0 0)` }, { clipPath: 'inset(0)' });
+  } else {
+    go($('quill'), { opacity: 0 }, { opacity: 0 });
+    const above = lay('above', -h); above.style.height = h + 2 + 'px';
+    above.animate([{ transform: 'none' }, { transform: `translateY(${h}px)` }], { duration: 280, easing: GLIDE, fill: 'both' });
+  }
+  for (const n of [$('chips'), $('toast')]) { const a = n.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 280, easing: GLIDE }); folding.push(() => a.cancel()); }
 }
 /* The arrow leaves the button and the next one arrives: it is saved, and the box is ready again. */
 const sentOff = () => moves() && $('add').firstElementChild.animate([{ transform: 'none' }, { transform: 'translateY(-38px)', offset: .5 }, { transform: 'translateY(38px)', offset: .5 }, { transform: 'none' }], { duration: 260, easing: 'ease-in-out' });
@@ -1060,7 +1107,7 @@ function startAgain() {
 function carried() {
   try {
     const [text, y] = JSON.parse(sessionStorage.getItem('carry')) || ['', 0]; sessionStorage.removeItem('carry');
-    if (text) { $('box').value = text; typed(); $('box').focus(); } else $('main').scrollTop = y;
+    if (text) { $('box').value = text; typed(); pickUp(); } else $('main').scrollTop = y;
   } catch { /* storage is blocked */ }
 }
 for (const what of ['pointerdown', 'keydown', 'input']) addEventListener(what, () => { idle = false; if (what === 'pointerdown') choosing = false; }, { capture: true, passive: true });
@@ -1223,8 +1270,14 @@ async function restore(e) {
 
 /* ---------- start ---------- */
 $('dock').addEventListener('submit', e => { e.preventDefault();
+  if (!$('box').value.trim()) return $('box').blur();   // nothing more to write, which puts the box away
   capture($('box').value); $('box').focus();
 });
+$('quill').addEventListener('click', pickUp);
+/* A press that takes the focus away is finished first, so what it was on doesn't move from under it. */
+addEventListener('pointerdown', () => { pressing = true; }, true);
+for (const kind of ['pointerup', 'pointercancel']) addEventListener(kind, () => { pressing = false; setTimeout(putAway); }, true);
+$('dock').addEventListener('focusout', () => setTimeout(putAway));
 $('snap').addEventListener('click', () => $('shot').click());
 $('shot').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; hold(addPhotos(files)); });
 /* iOS only shows pressed styles when something listens for touches. */
@@ -1236,15 +1289,16 @@ $('box').addEventListener('paste', e => {
   if (!/\n/.test(t.trim())) return;
   e.preventDefault(); $('box').setRangeText(t.trim().split(/\s*\n\s*/).filter(Boolean).join(', '), $('box').selectionStart, $('box').selectionEnd, 'end'); typed();
 });
-/* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it. */
+/* Typing anywhere goes to the box. Arrows move through what it found, Escape clears it and then puts it away. */
 document.addEventListener('keydown', e => {
   if (sheet.open || aside() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
   const box = $('box'), at = document.activeElement;
   if (e.key === 'Escape' && box.value) { box.value = ''; typed(); box.focus(); }
+  else if (e.key === 'Escape' && isOpen()) { box.blur(); putAway(); $('quill').focus(); }
   else if (finding && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     const all = [box, ...$('main').querySelectorAll('.go')], n = all.length;
     e.preventDefault(); all[(Math.max(0, all.indexOf(at)) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
-  } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); box.focus(); }
+  } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); pickUp(); }
 });
 /* A swipe back moves the page by itself, so it isn't moved twice. Newer browsers say so. On an older iPhone it was a swipe
    if nothing was tapped just before. This fires before hashchange. */
@@ -1277,7 +1331,6 @@ if (tab) tab.onmessage = async () => { await load(); render(); };
   if (location.search) history.replaceState(null, '', location.pathname + location.hash);
   route(); carried();
   if (given) { $('box').value = given; typed(); }
-  if (view.name === 'home' && !lists().some(l => l.run)) $('box').focus();
   sync();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(checkFiles, () => {});

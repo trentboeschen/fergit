@@ -96,6 +96,11 @@ summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650;
 
 #dock { background: var(--dock); color: var(--dock-ink); padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
 .typing #dock { padding-bottom: 10px; }
+/* Put away, it is one row: the chips, the camera and the quill. 'open' swaps the quill for the box and its arrow. */
+#dock:not(.open) { display: flex; align-items: center; gap: 4px; }
+#dock:not(.open) :is(#box, #add), #dock.open #quill { display: none; }
+#dock:not(.open) #chips { flex: 1; min-width: 0; margin: 0 0 0 -12px; padding-right: 10px; gap: 6px; -webkit-mask-image: linear-gradient(to left, transparent, #000 10px); mask-image: linear-gradient(to left, transparent, #000 10px); }
+#dock:not(.open) .chip { padding: 6px 12px; }
 #chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 2px 12px; }
 #chips:empty { display: none; }
 #chips::-webkit-scrollbar { display: none; }
@@ -106,11 +111,12 @@ summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650;
 .date { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
 .date input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .date:focus-within { outline: 3px solid var(--sun); outline-offset: 2px; }
-.field { display: flex; gap: 8px; }
+.field { position: relative; display: flex; gap: 8px; margin-left: auto; }
 #box { flex: 1; min-width: 0; height: 52px; border: 0; border-radius: 14px; padding: 0 16px; background: var(--card); color: var(--ink); font-size: 18px; }
-#box::placeholder { color: var(--soft); }
+#box::placeholder { color: var(--soft); opacity: 1; transition: opacity .12s; } #box.opening::placeholder { opacity: 0; }
 #snap { flex: none; width: 44px; height: 52px; display: grid; place-items: center; }
-#add { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--sun); color: var(--sun-ink); display: grid; place-items: center; overflow: hidden; }
+:is(#add, #quill) { flex: none; width: 52px; height: 52px; border-radius: 14px; background: var(--sun); color: var(--sun-ink); display: grid; place-items: center; overflow: hidden; }
+:is(#quill, .pen) svg { width: 32px; height: 32px; fill: currentColor; }
 
 #toast { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 4px 6px 4px 16px; min-height: 48px; border-radius: 14px; background: var(--ink); color: var(--bg); }
 #toast span { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 0; font-size: 16px; }
@@ -150,7 +156,7 @@ h2 .plain { margin-left: 0; font-size: 20px; }
 dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 20px; background: var(--bg); }
 
 /* Motion that belongs to a control. What moves on the page itself is in app.js, under motion. */
-:root:not(.still) :is(.btn, .chip, .pick button, .icon, #add, #snap):active { transform: scale(.94); }
+:root:not(.still) :is(.btn, .chip, .pick button, .icon, #add, #snap, #quill):active { transform: scale(.94); }
 :root:not(.still) dialog[open] { animation: rise .18s cubic-bezier(.2, .8, .2, 1); }
 :root:not(.still) dialog[open]::backdrop { animation: dim .18s ease-out; }
 @keyframes rise { from { transform: translateY(28px); opacity: 0; } }
@@ -161,3 +167,8 @@ dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; pa
 #main, #top { position: relative; } #main { z-index: 1; } .was.over { z-index: 2; }
 #dock, #toast { position: relative; z-index: 4; } #dock.going { position: absolute; bottom: 0; }
 .was-dock { z-index: 3; background: var(--dock); }
+/* The quill's button while it stretches into the box: the paper, the quill on it, and the dock's old height. */
+.paper, .pen, .above { position: absolute; pointer-events: none; }
+.paper { left: 12px; right: 12px; height: 52px; }
+.pen { width: 52px; height: 52px; display: grid; place-items: center; }
+.above { left: 0; right: 0; z-index: -1; background: var(--dock); }
