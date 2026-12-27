@@ -20,6 +20,8 @@ The same box finds things. Matches show as you type, tap one to open it, or pres
 
 A new note in the Inbox is for today: it moves to the archive at 4 the next morning. Tap Keep after saving to make it stay. While typing, tap the Today chip for a few days, a week or a date. To change it later, tap the three dots on the note. Ideas and photos stay unless you give them a day, and so does anything sent by a Shortcut or script.
 
+The share button on a list opens your device's share options with what is still open on it: what to get, what is left on a checklist, or the ideas not yet done. Send it in Messages or save it to Notes. To print it, tap the three dots, then Print. Where a browser has no share options, the list is copied instead.
+
 Nothing is deleted. Notes you check off, archive or let expire go to Settings > Open archive, where you can find and restore them. They don't show up anywhere else.
 
 Pasted links show as readable names. Each one gets a name from its address straight away, then the page's own title if your server can read it. Tap the name to open the link, or the rest of the row to check it off.

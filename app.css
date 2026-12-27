@@ -172,3 +172,16 @@ dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; pa
 .paper { left: 12px; right: 12px; height: 52px; }
 .pen { width: 52px; height: 52px; display: grid; place-items: center; }
 .above { left: 0; right: 0; z-index: -1; background: var(--dock); }
+
+/* On paper: only the open list, with boxes to tick by hand. */
+.sheet-paper { display: none; }
+@media print {
+  html, body { height: auto; overflow: visible; }
+  html:has(.sheet-paper), html:has(.sheet-paper) body { background: #fff; color: #000; }
+  body:has(.sheet-paper) > :not(.sheet-paper) { display: none !important; }
+  .sheet-paper { display: block; }
+  .sheet-paper h1 { margin: 0 0 16px; font-size: 24px; }
+  .sheet-paper ul { margin: 0; padding: 0; list-style: none; } .sheet-paper .long { columns: 2; column-gap: 32px; }
+  .sheet-paper li { position: relative; padding: 5px 0 5px 28px; break-inside: avoid; overflow-wrap: anywhere; }
+  .sheet-paper li::before { content: ""; position: absolute; left: 0; top: 8px; width: 15px; height: 15px; border: 1.5px solid #000; border-radius: 4px; }
+}

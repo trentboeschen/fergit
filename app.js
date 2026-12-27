@@ -645,7 +645,7 @@ function drawTop() {
   else if (view.name === 'archive') top.replaceChildren(btnIcon('chevron-left', 'Back', () => location.hash = '#/settings'), el('h1', {}, 'Archive'));
   else if (view.name === 'settings') top.replaceChildren(back, el('h1', {}, 'Settings'));
   else if (g) top.replaceChildren(back, el('h1', {}, g.name), btnIcon('ellipsis', 'Edit category', () => editGroup(g)));
-  else top.replaceChildren(back, el('h1', {}, l.name), btnIcon('ellipsis', 'Edit list', () => editList(l)));
+  else top.replaceChildren(back, el('h1', {}, l.name), btnIcon('share', 'Share list', () => shareList(l)), btnIcon('ellipsis', 'Edit list', () => editList(l)));
 }
 function syncBadge() {
   const n = [...recs.values()].filter(r => r.dirty).length;
@@ -895,6 +895,35 @@ function route() {
   if (old) turnPage(old);
 }
 
+/* ---------- sharing and printing a list: what is still open on it ---------- */
+const toShare = l => l.type === 'restock' ? byTimes(l).filter(i => !i.done) : openItems(l);
+/* Plain lines, the name first: Notes makes that the title. A link keeps its address, after its title if it has one. */
+const asText = l => l.name + '\n\n' + toShare(l).map(i => (pieces(i.text).map(p => !p.url ? p : i.names && i.names[p.url] ? i.names[p.url] + ' ' + href(p.url) : p.url).join('') || photoName(i)) + many(i)).join('\n');
+const nothingOpen = l => !toShare(l).length && (toast(l.type === 'restock' ? 'Nothing to get. Tick what you need first.' : 'Nothing left on ' + l.name), true);
+async function shareList(l) {
+  if (nothingOpen(l)) return;
+  const text = asText(l);
+  try {
+    if (navigator.share) return await navigator.share({ title: l.name, text });
+    await navigator.clipboard.writeText(text); toast('List copied');
+  } catch (e) { if (!['AbortError', 'InvalidStateError'].includes(e.name)) toast('Couldn’t share the list'); }   // closed, or already open
+}
+/* The browser's own print command gives the same page while a list is open. */
+let printed = false;
+addEventListener('beforeprint', () => {
+  const l = getList(view.id); printed = true;
+  document.querySelectorAll('.sheet-paper').forEach(n => n.remove());
+  if (!l) return;
+  const items = toShare(l);
+  document.body.append(el('div', { class: 'sheet-paper' }, el('h1', {}, l.name), el('ul', { class: items.length > 24 ? 'long' : '' }, items.map(i => el('li', {}, say(i) + many(i))))));
+});
+/* Some iOS versions ignore print() in an app opened from the Home Screen, without an error. */
+function printList(l) {
+  if (nothingOpen(l)) return;
+  printed = false; print();
+  setTimeout(() => printed || toast('Printing didn’t open. Share the list to Notes and print it there.', [['Share', () => shareList(l)]]), 1500);
+}
+
 /* ---------- toast ---------- */
 let toastTimer;
 function toast(msg, acts = []) {
@@ -995,11 +1024,12 @@ function editList(l, g = groupOf(l)) {
     commit(made ? [made, r] : [r]); sheet.close(); if (!l) location.hash = '#/l/' + r.id;
   } }, el('h3', {}, l ? 'Edit list' : 'New list'), el('label', { class: 'f' }, 'Name', name), el('div', { class: 'f' }, el('label', {}, 'Category (optional)', cat), cats), types, when,
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, l ? 'Save' : 'Create list'),
+      l && el('button', { type: 'button', class: 'btn', onclick: () => { sheet.close(); printList(l); } }, 'Print'),
       l && el('button', { type: 'button', class: 'btn end', onclick: () => {
         sheet.close(); const archived = Date.now();   // the same on all of them, so they come back together
         const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, archived })));
         location.hash = upFrom(l); toast(l.name + ' archived', [['Undo', undo]]);
-      } }, icon('archive'), 'Archive list'))));
+      } }, icon('archive'), 'Archive'))));
 }
 
 /* ---------- sync ---------- */
