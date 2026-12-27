@@ -12,14 +12,15 @@ const el = (tag, props, ...kids) => {
   n.append(...kids.flat().filter(k => k != null && k !== false));
   return n;
 };
-const svg = d => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  p.setAttribute('d', d); s.append(p); return s;
+const svg = (shapes, cls) => {
+  const make = (tag, props, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in props) n.setAttribute(k, props[k]); n.append(...kids); return n; };
+  return make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', class: cls }, ...shapes.map(([tag, props]) => make(tag, props)));
 };
-const I = { back: 'M15 5l-7 7 7 7', more: 'M5 12h.01M12 12h.01M19 12h.01', tick: 'M5 12.5l4.5 4.5L19 7.5', into: 'M9 5l7 7-7 7', plus: 'M12 6v12M6 12h12', minus: 'M6 12h12',
-  gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4' };
+/* By its Lucide name, from lucide.js. Without that file the app still works, only bare. */
+const icon = (name, cls = '') => svg((window.LUCIDE || {})[name] || [], ('i ' + cls).trim());
+/* What kind of list something is or sits in, in that kind's color. */
+const MARKS = { inbox: 'inbox', restock: 'shopping-cart', kit: 'list-checks', stash: 'lightbulb', group: 'folder' };
+const mark = type => icon(MARKS[type], 'mark ' + type);
 const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -243,7 +244,7 @@ const LIVES = () => [['Today', dayPlus(0)], ['Keep', ''], ['3 days', dayPlus(3)]
 /* A real date field lies over the label, because a phone only opens its picker for a tap on one. */
 function dateButton(until, cls, set) {
   const own = until && !LIVES().some(([, d]) => d === until);
-  return el('label', { class: 'date ' + cls + (own ? ' on' : '') }, own ? untilWords(until) : 'Date',
+  return el('label', { class: 'date ' + cls + (own ? ' on' : '') }, cls !== 'chip' && icon('calendar'), own ? untilWords(until) : 'Date',
     el('input', { type: 'date', min: dayPlus(0), value: until || '', 'aria-label': 'Last day to show it',
       onclick: e => { try { e.target.showPicker(); } catch { /* the tap itself opens it */ } },
       onchange: e => { const v = e.target.value; if (v >= dayPlus(0)) { e.target.blur(); set(v); } } }));
@@ -508,7 +509,7 @@ function options(text) {
 }
 const optionRow = (l, o) => el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', 'data-k': 'o' + o.i.id,
   onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); },
-  onclick: () => { capture($('box').value, l, o.i); $('box').focus(); } }, el('span', {}, pretty(o.i), el('small', {}, o.on.join(', ')))));
+  onclick: () => { capture($('box').value, l, o.i); $('box').focus(); } }, icon('plus', 'mark'), el('span', {}, pretty(o.i), el('small', {}, o.on.join(', ')))));
 function results() {
   const text = $('box').value, add = options(text), keys = new Set(add ? add.all.map(o => o.key) : []);
   const found = matches(text).filter(r => r.kind !== 'item' || !keys.has(itemKey(r)));
@@ -526,7 +527,7 @@ const matchRow = r => {
   if (r.kind === 'group') return groupRow(r);
   const l = r.kind === 'list' ? r : getList(r.list);
   return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
-    el('span', { class: 'mark ' + (l ? l.type : 'inbox') }), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))),
+    mark(l ? l.type : 'inbox'), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))),
     r.thumb && el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(r), onclick: () => editItem(r) }, el('img', { src: r.thumb, alt: '' })));
 };
 function typed() {
@@ -539,12 +540,12 @@ function typed() {
 /* ---------- drawing ---------- */
 let view = { name: 'home', id: null }, drawn = '';
 const aside = () => view.name === 'settings' || view.name === 'archive';   // pages without the box
-const btnIcon = (d, label, fn, k) => el('button', { type: 'button', class: 'icon', 'aria-label': label, onclick: fn, 'data-k': k }, svg(d));
+const btnIcon = (name, label, fn, k) => el('button', { type: 'button', class: 'icon', 'aria-label': label, onclick: fn, 'data-k': k }, icon(name));
 
 /* How many, on a shopping list. It keeps its place while hidden, so ticking a row doesn't move the others. */
 const stepper = (i, how) => el('span', { class: 'qty' + how },
-  i.qty > 1 && btnIcon(I.minus, 'Fewer ' + say(i), () => setQty(i.id, recs.get(i.id).qty - 1), 'q-' + i.id), i.qty > 1 && el('b', {}, i.qty),
-  btnIcon(I.plus, 'More ' + say(i), () => setQty(i.id, (recs.get(i.id).qty || 1) + 1), 'q+' + i.id));
+  i.qty > 1 && btnIcon('minus', 'Fewer ' + say(i), () => setQty(i.id, recs.get(i.id).qty - 1), 'q-' + i.id), i.qty > 1 && el('b', {}, i.qty),
+  btnIcon('plus', 'More ' + say(i), () => setQty(i.id, (recs.get(i.id).qty || 1) + 1), 'q+' + i.id));
 
 function itemRow(i, l, opts = {}) {
   const type = l ? l.type : 'inbox';
@@ -555,7 +556,7 @@ function itemRow(i, l, opts = {}) {
   const linked = urlsIn(i.text).length > 0, k = 't' + i.id;
   const label = el('span', { class: 'label' }, pretty(i, true), tag && el('small', {}, tag)), last = i.until && canExpire(l) ? el('span', { class: 'until' }, untilWords(i.until)) : i.qty > 1 && type !== 'restock' ? el('span', { class: 'until' }, '×' + i.qty) : null;
   const act = () => idle ? editItem(i) : toggle(recs.get(i.id));
-  const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, svg(I.tick));
+  const box = { type: 'button', role: 'checkbox', 'aria-checked': String(on), 'data-k': k }, tick = () => el('span', { class: 'tick' }, icon('check'));
   return el('div', { class: `row ${type}${struck ? ' on' : on ? ' want' : ''}`, 'data-r': i.id },
     /* A link can't sit inside a button, so here the row is a plain box: the link opens, the rest checks it off. */
     linked ? el('div', { class: 'go', onclick: e => e.target.closest('a') || act(), ...(idle ? { tabindex: -1, 'data-k': k } : {}) }, !idle && el('button', { ...box, 'aria-label': say(i) }, tick()), label, last)
@@ -563,21 +564,21 @@ function itemRow(i, l, opts = {}) {
         : el('button', { ...box, class: 'go', onclick: act }, tick(), label, last),
     type === 'restock' && stepper(i, struck ? ' got' : on || opts.shop ? '' : ' off'),
     i.photo ? el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(i), onclick: () => editItem(i), 'data-k': 'e' + i.id }, el('img', { src: i.thumb, alt: '' }))
-      : btnIcon(I.more, 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
+      : btnIcon('ellipsis', 'Edit ' + say(i), () => editItem(i), 'e' + i.id));
 }
 const block = (title, rows, side) => el('section', { 'data-r': title || 'all' }, title && el('h2', {}, title, side), el('div', { class: 'rows', 'data-r': 'rows' }, rows));
 const progress = l => { const n = kitItems(l).length, b = el('i'); b.style.width = (n ? 100 * (n - kitLeft(l).length) / n : 0) + '%'; return el('div', { class: 'bar kit', 'data-bar': l.id }, b); };
 
 const listRow = l => el('div', { class: 'row', 'data-r': l.id },
   el('button', { type: 'button', class: 'go', onclick: () => location.hash = '#/l/' + l.id, 'data-k': 'l' + l.id },
-    el('span', { class: 'mark ' + l.type }), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
-  l.type === 'kit' && !l.run && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, 'Start'));
+    mark(l.type), el('span', {}, l.name), el('span', { class: 'count' }, openItems(l).length || '')),
+  l.type === 'kit' && !l.run && el('button', { type: 'button', class: 'btn small', 'aria-label': 'Start ' + l.name, onclick: () => startKit(l) }, icon('play'), 'Start'));
 /* The number is what there is to get in all its shopping lists. */
 const groupRow = g => el('div', { class: 'row', 'data-r': g.id },
-  el('button', { type: 'button', class: 'go', onclick: () => openMatch(g), 'data-k': 'g' + g.id }, el('span', {}, g.name),
-    el('span', { class: 'count' }, inGroup(g).filter(l => l.type === 'restock').reduce((n, l) => n + openItems(l).length, 0) || '', svg(I.into))));
+  el('button', { type: 'button', class: 'go', onclick: () => openMatch(g), 'data-k': 'g' + g.id }, mark('group'), el('span', {}, g.name),
+    el('span', { class: 'count' }, inGroup(g).filter(l => l.type === 'restock').reduce((n, l) => n + openItems(l).length, 0) || '', icon('chevron-right'))));
 const drawGroup = g => [inGroup(g).length > 0 && block('', inGroup(g).map(listRow)),
-  el('button', { type: 'button', class: 'btn wide', onclick: () => editList(null, g) }, 'New list')].filter(Boolean);
+  el('button', { type: 'button', class: 'btn wide', onclick: () => editList(null, g) }, icon('plus'), 'New list')].filter(Boolean);
 
 function drawHome() {
   const out = [], all = lists();
@@ -587,17 +588,17 @@ function drawHome() {
       el('h2', {}, el('button', { type: 'button', class: 'plain', onclick: () => location.hash = '#/l/' + l.id }, l.name), el('span', { class: 'note' }, left.length ? left.length + ' left' : 'All set')),
       progress(l),
       left.length ? el('div', { class: 'rows', 'data-r': 'rows' }, left.map(i => itemRow(i, l)))
-        : el('button', { type: 'button', class: 'btn main wide', onclick: () => finishKit(l) }, 'Finish')));
+        : el('button', { type: 'button', class: 'btn main wide', onclick: () => finishKit(l) }, icon('check-check'), 'Finish')));
   }
   /* Notes with a last day come first, so the ones that stay can pile up without burying them. */
   const inbox = itemsOf(null), stacks = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
   if (stacks.length) out.push(el('section', { 'data-r': 'inbox' }, el('h2', {}, 'Inbox'), stacks.map(g => el('div', { class: 'rows', 'data-r': g[0].until ? 'dated' : 'kept' }, g.map(i => itemRow(i, null))))));
   const soonLists = all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0 && d.days <= 28).sort((a, b) => a[1].days - b[1].days);
   if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row', 'data-r': 'c' + l.id },
-    el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, el('span', { class: 'mark stash' }),
+    el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, mark('stash'),
       el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
   out.push(block('Lists', [...groups().map(groupRow), ...all.filter(l => !groupOf(l) && !(l.type === 'kit' && l.run)).map(listRow)],
-  el('button', { type: 'button', onclick: () => editList(null) }, 'New list')));
+  el('button', { type: 'button', onclick: () => editList(null) }, icon('plus'), 'New list')));
   return out;
 }
 
@@ -608,9 +609,9 @@ function drawList(l) {
       const left = kitLeft(l).length, old = new Date(l.run).toDateString() !== new Date().toDateString();
       out.push(el('h2', {}, left ? left + ' left' : 'That’s everything', old && el('span', { class: 'note' }, 'Started ' + dateWords(new Date(l.run)))), progress(l));
       if (mine.length) out.push(block('', mine.map(i => itemRow(i, l))));
-      out.push(el('button', { type: 'button', class: 'btn wide' + (left ? '' : ' main'), onclick: () => finishKit(l) }, 'Finish'));
+      out.push(el('button', { type: 'button', class: 'btn wide' + (left ? '' : ' main'), onclick: () => finishKit(l) }, icon('check-check'), 'Finish'));
     } else {
-      out.push(el('section', {}, el('button', { type: 'button', class: 'btn main wide', onclick: () => startKit(l) }, 'Start')));
+      out.push(el('section', {}, el('button', { type: 'button', class: 'btn main wide', onclick: () => startKit(l) }, icon('play'), 'Start')));
       out.push(mine.length ? block('What you usually need', mine.map(i => itemRow(i, l))) : el('p', { class: 'hint' }, 'Add the things you need every time.'));
     }
     return out;
@@ -621,7 +622,7 @@ function drawList(l) {
     /* What was got today stays in its place, crossed out, so a slip is easy to take back. */
     const show = all.filter(i => { const last = lastCheck(i); return !i.done || (last && last.got === i.done && i.done >= dayStart()); });
     if (show.length) out.push(block('', show.map(i => itemRow(i, l, { shop: true }))));
-    if (need.length) out.push(el('button', { type: 'button', class: 'btn wide', onclick: () => { const now = Date.now(), undo = commit(need.flatMap(i => gotIt(recs.get(i.id), now))); toast('Got everything on ' + l.name, [['Undo', undo]]); } }, 'Got everything'));
+    if (need.length) out.push(el('button', { type: 'button', class: 'btn wide', onclick: () => { const now = Date.now(), undo = commit(need.flatMap(i => gotIt(recs.get(i.id), now))); toast('Got everything on ' + l.name, [['Undo', undo]]); } }, icon('check-check'), 'Got everything'));
     else out.push(el('p', { class: 'hint' }, show.length ? 'That’s everything.' : 'Nothing to get. Tick what you need under All items.'));
     return out;
   }
@@ -638,19 +639,19 @@ let openDone = false;
 function drawTop() {
   const top = $('top'), l = getList(view.id), g = recs.get(view.group);
   top.className = view.name === 'home' ? '' : 'sub';
-  const back = btnIcon(I.back, 'Back', () => location.hash = upFrom(l));
-  if (view.name === 'home') top.replaceChildren(el('h1', {}, 'Fergit'), syncBadge() || '', btnIcon(I.gear, 'Settings', () => location.hash = '#/settings'));
-  else if (view.name === 'archive') top.replaceChildren(btnIcon(I.back, 'Back', () => location.hash = '#/settings'), el('h1', {}, 'Archive'));
+  const back = btnIcon('chevron-left', 'Back', () => location.hash = upFrom(l));
+  if (view.name === 'home') top.replaceChildren(el('h1', {}, 'Fergit'), syncBadge() || '', btnIcon('settings', 'Settings', () => location.hash = '#/settings'));
+  else if (view.name === 'archive') top.replaceChildren(btnIcon('chevron-left', 'Back', () => location.hash = '#/settings'), el('h1', {}, 'Archive'));
   else if (view.name === 'settings') top.replaceChildren(back, el('h1', {}, 'Settings'));
-  else if (g) top.replaceChildren(back, el('h1', {}, g.name), btnIcon(I.more, 'Edit category', () => editGroup(g)));
-  else top.replaceChildren(back, el('h1', {}, l.name), btnIcon(I.more, 'Edit list', () => editList(l)));
+  else if (g) top.replaceChildren(back, el('h1', {}, g.name), btnIcon('ellipsis', 'Edit category', () => editGroup(g)));
+  else top.replaceChildren(back, el('h1', {}, l.name), btnIcon('ellipsis', 'Edit list', () => editList(l)));
 }
 function syncBadge() {
   const n = [...recs.values()].filter(r => r.dirty).length;
   if (!meta.token) return null;
-  if (state === 'unpaired') return el('span', { class: 'sync off' }, 'Not paired');
-  if (state === 'offline') return el('span', { class: 'sync' }, n ? 'Offline, ' + n + ' to sync' : 'Offline');
-  if (state === 'error') return el('span', { class: 'sync off' }, 'Sync problem');
+  if (state === 'unpaired') return el('span', { class: 'sync off' }, icon('link-broken'), 'Not paired');
+  if (state === 'offline') return el('span', { class: 'sync' }, icon('cloud-off'), n ? 'Offline, ' + n + ' to sync' : 'Offline');
+  if (state === 'error') return el('span', { class: 'sync off' }, icon('cloud-exclamation-point'), 'Sync problem');
   return null;
 }
 
@@ -660,11 +661,11 @@ function drawChips() {
   if (aside()) return box.replaceChildren();
   if (box.contains(document.activeElement) && document.activeElement.type === 'date') return;   // its picker is open
   if (!text.trim()) { life = null; picking = false; }
-  const chip = (label, on, fn) => el('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); }, onclick: fn }, label);
+  const chip = (label, on, fn) => el('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); }, onclick: fn }, ...[label].flat());
   /* Only while something is being typed: one chip that says how long it stays, and opens the choices. */
   const choose = v => { life = v; picking = false; drawChips(); $('box').focus(); };
   const lifeChip = to => {
-    const until = untilFor(to), c = chip(until ? untilWords(until) : 'Keep', false, () => { picking = true; drawChips(); });
+    const until = untilFor(to), c = chip([icon(until ? 'clock' : 'pin'), until ? untilWords(until) : 'Keep', icon('chevron-down')], false, () => { picking = true; drawChips(); });
     c.classList.add('life'); c.removeAttribute('aria-pressed'); c.setAttribute('aria-label', 'How long it stays: ' + c.textContent); return c;
   };
   const lifeChips = to => { const now = untilFor(to); return [...LIVES().map(([t, d]) => chip(t, now === d, () => choose(d))), dateButton(now, 'chip', choose)].map(c => { c.classList.add('short'); return c; }); };
@@ -704,8 +705,9 @@ const flat = { height: '0px', minHeight: '0px', marginTop: '0px', marginBottom: 
 const full = n => ({ height: n.offsetHeight + 'px', opacity: 1, overflow: 'hidden' });
 const EFFECTS = {
   open: [200, n => [n.animate([flat, full(n)], { duration: 200, easing: EASE })]],
+  /* Lucide's check starts at its long end. The negative offset draws it from the short one, like a pen. */
   tick: [180, n => [n.querySelector('.tick').animate([{ transform: 'scale(.75)' }, { transform: 'scale(1.12)', offset: .6 }, { transform: 'none' }], { duration: 180, easing: 'ease-out' }),
-    n.querySelector('.tick path').animate([{ strokeDasharray: 24, strokeDashoffset: 24 }, { strokeDasharray: 24, strokeDashoffset: 0 }], { duration: 180, easing: 'ease-out' })]],
+    n.querySelector('.tick path')?.animate([{ strokeDasharray: 24, strokeDashoffset: -24 }, { strokeDasharray: 24, strokeDashoffset: 0 }], { duration: 180, easing: 'ease-out' })]],
   /* A change of color is no movement, so this one also shows with motion off. */
   flash: [900, n => [n.animate([{ backgroundColor: 'rgb(242 182 50 / .45)' }, { backgroundColor: 'rgb(242 182 50 / 0)' }], { duration: 900, easing: 'ease-in' })]],
 };
@@ -843,8 +845,8 @@ function editItem(i) {
   let to = from, once = i.once || 0, until = gone ? '' : i.until || '', set = false;
   const text = el('input', { value: i.text, enterKeyHint: 'done' });
   const qty = el('input', { type: 'number', min: 1, max: 999, inputMode: 'numeric', value: i.qty || 1, 'aria-label': 'Quantity', onfocus: () => qty.select() });
-  const count = () => Math.min(999, Math.max(1, Math.round(+qty.value) || 1)), by = (d, label, name) => el('button', { type: 'button', class: 'btn', 'aria-label': name, onclick: () => qty.value = Math.min(999, Math.max(1, count() + d)) }, svg(label));
-  const amounts = el('div', { class: 'f' }, 'Quantity', el('div', { class: 'number' }, by(-1, I.minus, 'Fewer'), qty, by(1, I.plus, 'More')));
+  const count = () => Math.min(999, Math.max(1, Math.round(+qty.value) || 1)), by = (d, name, label) => el('button', { type: 'button', class: 'btn', 'aria-label': label, onclick: () => qty.value = Math.min(999, Math.max(1, count() + d)) }, icon(name));
+  const amounts = el('div', { class: 'f' }, 'Quantity', el('div', { class: 'number' }, by(-1, 'minus', 'Fewer'), qty, by(1, 'plus', 'More')));
   const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' }), lives = el('div', { class: 'pick' }), stay = el('div', { class: 'f' }, 'How long it stays', lives);
   const b = (label, on, fn) => el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { fn(); draw(); } }, label);
   const draw = () => {
@@ -868,7 +870,7 @@ function editItem(i) {
     pic && pic.top, el('label', { class: 'f' }, pic ? 'Note' : 'Item', text), pic && pic.field, amounts, el('div', { class: 'f' }, 'List', pick, often), stay,
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, gone ? 'Restore' : 'Save'),
       !gone && el('button', { type: 'button', class: 'btn', onclick: () => store({ order: Math.min(0, ...itemsOf(to).map(x => x.order)) - 1 }) }, 'To top'),
-      !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, 'Archive'))));
+      !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, icon('archive'), 'Archive'))));
 }
 
 function editGroup(g) {
@@ -887,7 +889,7 @@ function editList(l, g = groupOf(l)) {
   const types = el('div', { class: 'types' });
   const draw = () => {
     if (!l) types.replaceChildren(...Object.entries(TYPES).map(([k, [t, d]]) => el('button', { type: 'button', class: type === k ? 'on' : '', 'aria-pressed': String(type === k), onclick: () => { type = k; draw(); } },
-      el('span', { class: 'mark ' + k }), el('span', {}, t, el('small', {}, d)))));
+      mark(k), el('span', {}, t, el('small', {}, d)))));
     when.hidden = type !== 'stash';
   };
   draw();
@@ -906,7 +908,7 @@ function editList(l, g = groupOf(l)) {
         sheet.close(); const archived = Date.now();   // the same on all of them, so they come back together
         const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, archived })));
         location.hash = upFrom(l); toast(l.name + ' archived', [['Undo', undo]]);
-      } }, 'Archive list'))));
+      } }, icon('archive'), 'Archive list'))));
 }
 
 /* ---------- sync ---------- */
@@ -1069,17 +1071,17 @@ const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u
 
 /* The choices for one part of look.js. '' follows the device. */
 function lookPick(what, title, choices) {
-  const row = el('div', { class: 'pick', role: 'group', 'aria-label': title, 'data-look': what }), mark = () => { for (const b of row.children) { const on = b.value === look[what]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
-  row.append(...choices.map(([value, label]) => el('button', { type: 'button', value, onclick: () => { look.set(what, value); mark(); } }, label)));
-  mark(); row.mark = mark;
+  const row = el('div', { class: 'pick', role: 'group', 'aria-label': title, 'data-look': what }), show = () => { for (const b of row.children) { const on = b.value === look[what]; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); } };
+  row.append(...choices.map(([value, label, name]) => el('button', { type: 'button', value, onclick: () => { look.set(what, value); show(); } }, name && icon(name), label)));
+  show(); row.show = show;
   return el('div', { class: 'f' }, title, row);
 }
 
 function drawSettings(code = '') {
   const paired = meta.token && state !== 'unpaired', main = $('main'), out = [];
-  out.push(el('section', {}, el('h2', {}, 'Archive'), el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, 'Open archive')));
+  out.push(el('section', {}, el('h2', {}, 'Archive'), el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, icon('archive'), 'Open archive')));
   out.push(el('section', {}, el('h2', {}, 'Look and motion'), el('p', { class: 'hint' }, 'These apply to this device only.'),
-    lookPick('mode', 'Light or dark', [['', 'Same as device'], ['light', 'Light'], ['dark', 'Dark']]),
+    lookPick('mode', 'Light or dark', [['', 'Same as device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']]),
     lookPick('motion', 'Motion', [['', 'Same as device'], ['on', 'On'], ['off', 'Off']])));
   if (!paired) {
     const c = el('input', { value: code, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, required: true }), n = el('input', { value: deviceName() }), err = el('p', { class: 'hint err', role: 'alert' });
@@ -1103,13 +1105,13 @@ function drawSettings(code = '') {
         else { e.target.dataset.sure = 1; e.target.textContent = 'Really remove?'; }
       } }, 'Remove'))))).catch(() => box.replaceChildren(el('p', { class: 'hint pad' }, 'Connect to see your devices.')));
     fill();
-    out.push(el('section', {}, el('h2', {}, 'Devices'), box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, 'Pair another device')));
+    out.push(el('section', {}, el('h2', {}, 'Devices'), box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, icon('qr-code'), 'Pair another device')));
     out.push(el('section', {}, el('h2', {}, 'Apple Shortcut'), el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
     if (problem) out.push(el('p', { class: 'hint err' }, problem));
   }
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
   out.push(el('section', {}, el('h2', {}, 'Backup'), el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own. An exported file has your notes and small previews, not the full photos.'),
-    el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file)));
+    el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, icon('download'), 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, icon('upload'), 'Import'), file)));
   out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“milk x2” or “2x milk” on a shopping list or checklist sets how many.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
 }
@@ -1147,7 +1149,7 @@ async function pairSheet() {
     const q = qrcode(0, 'M'); q.addData(link); q.make();
     const n = q.getModuleCount(); let d = '';
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) d += `M${c + 4} ${r + 4}h1v1h-1z`;
-    const pic = svg(d); pic.setAttribute('viewBox', `0 0 ${n + 8} ${n + 8}`); pic.setAttribute('class', 'qr'); pic.setAttribute('shape-rendering', 'crispEdges');
+    const pic = svg([['path', { d }]], 'qr'); pic.setAttribute('viewBox', `0 0 ${n + 8} ${n + 8}`); pic.setAttribute('shape-rendering', 'crispEdges');
     openSheet(el('h3', {}, 'Pair another device'), pic, el('p', { class: 'code' }, code.slice(0, 4) + '-' + code.slice(4)),
       el('p', { class: 'hint' }, 'Scan this, or open the app there and enter the code in Settings. It works once, for 10 minutes.'),
       el('p', { class: 'hint' }, 'On iPhone or iPad, add the app to the Home Screen first, then type the code inside it. Safari and the installed app store things separately.'),
@@ -1209,7 +1211,7 @@ if (window.visualViewport) {
   vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
 }
 /* Changed in another tab. */
-addEventListener('storage', () => { look.read(); for (const row of document.querySelectorAll('[data-look]')) row.mark(); });
+addEventListener('storage', () => { look.read(); for (const row of document.querySelectorAll('[data-look]')) row.show(); });
 if (tab) tab.onmessage = async () => { await load(); render(); };
 
 (async () => {
