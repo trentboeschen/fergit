@@ -814,8 +814,8 @@ function turnPage(old) {
   else if (now) {
     go($('chips'), { opacity: .4 }, { opacity: 1 }, 200);
     if (d) go($('toast'), { transform: `translateY(${d}px)` }, up);
-    if (d > 0) go(dock, { clipPath: `inset(${d}px 0 0 round 22px 22px 0 0)` }, { clipPath: 'inset(0 0 0 round 22px 22px 0 0)' });
-    if (d < 0) go(copy('was-dock', dock.offsetTop + d, 44 - d, []), up, { transform: `translateY(${-d}px)` });
+    if (d > 0) go(dock, { clipPath: `inset(${d}px 0 0)` }, { clipPath: 'inset(0 0 0)' });
+    if (d < 0) go(copy('was-dock', dock.offsetTop + d, 2 - d, []), up, { transform: `translateY(${-d}px)` });
   }
 }
 /* The arrow leaves the button and the next one arrives: it is saved, and the box is ready again. */

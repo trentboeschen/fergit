@@ -94,7 +94,7 @@ h2 button, h2 .note { margin-left: auto; }
 .hint.err { color: var(--bad); }
 summary { cursor: pointer; padding: 10px 4px; font-size: 15px; font-weight: 650; color: var(--soft); }
 
-#dock { background: var(--dock); color: var(--dock-ink); border-radius: 22px 22px 0 0; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
+#dock { background: var(--dock); color: var(--dock-ink); padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
 .typing #dock { padding-bottom: 10px; }
 #chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px 10px; padding: 2px 12px; }
 #chips:empty { display: none; }
@@ -160,4 +160,4 @@ dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; pa
 .was { overflow: hidden; }
 #main, #top { position: relative; } #main { z-index: 1; } .was.over { z-index: 2; }
 #dock, #toast { position: relative; z-index: 4; } #dock.going { position: absolute; bottom: 0; }
-.was-dock { z-index: 3; background: var(--dock); border-radius: 22px 22px 0 0; }
+.was-dock { z-index: 3; background: var(--dock); }
