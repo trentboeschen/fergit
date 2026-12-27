@@ -1077,15 +1077,18 @@ function lookPick(what, title, choices) {
   return el('div', { class: 'f' }, title, row);
 }
 
+/* One card of the page. The icon is there to find it by while scrolling. */
+const part = (name, title, ...inside) => el('section', { class: 'part' }, el('h2', {}, el('span', { class: 'badge' }, icon(name)), title), ...inside);
+
 function drawSettings(code = '') {
   const paired = meta.token && state !== 'unpaired', main = $('main'), out = [];
-  out.push(el('section', {}, el('h2', {}, 'Archive'), el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, icon('archive'), 'Open archive')));
-  out.push(el('section', {}, el('h2', {}, 'Look and motion'), el('p', { class: 'hint' }, 'These apply to this device only.'),
+  out.push(part('archive', 'Archive', el('p', { class: 'hint' }, 'Notes you checked off, archived or let expire. Nothing is deleted.'), el('button', { type: 'button', class: 'btn', onclick: () => location.hash = '#/archive' }, 'Open archive')));
+  out.push(part('palette', 'Look and motion', el('p', { class: 'hint' }, 'These apply to this device only.'),
     lookPick('mode', 'Light or dark', [['', 'Same as device'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']]),
     lookPick('motion', 'Motion', [['', 'Same as device'], ['on', 'On'], ['off', 'Off']])));
   if (!paired) {
     const c = el('input', { value: code, autocapitalize: 'off', autocomplete: 'off', spellcheck: false, required: true }), n = el('input', { value: deviceName() }), err = el('p', { class: 'hint err', role: 'alert' });
-    out.push(el('section', {}, el('h2', {}, 'Pair this device'), el('p', { class: 'hint' }, 'For your first device, use the setup code from config.php. After that, get a code from a device that’s already paired.'),
+    out.push(part('monitor-smartphone', 'Pair this device', el('p', { class: 'hint' }, 'For your first device, use the setup code from config.php. After that, get a code from a device that’s already paired.'),
       el('form', { onsubmit: async e => {
         e.preventDefault(); err.textContent = '';
         try {
@@ -1105,14 +1108,14 @@ function drawSettings(code = '') {
         else { e.target.dataset.sure = 1; e.target.textContent = 'Really remove?'; }
       } }, 'Remove'))))).catch(() => box.replaceChildren(el('p', { class: 'hint pad' }, 'Connect to see your devices.')));
     fill();
-    out.push(el('section', {}, el('h2', {}, 'Devices'), box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, icon('qr-code'), 'Pair another device')));
-    out.push(el('section', {}, el('h2', {}, 'Apple Shortcut'), el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
+    out.push(part('monitor-smartphone', 'Devices', box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, icon('qr-code'), 'Pair another device')));
+    out.push(part('zap', 'Apple Shortcut', el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
     if (problem) out.push(el('p', { class: 'hint err' }, problem));
   }
   const file = el('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: restore });
-  out.push(el('section', {}, el('h2', {}, 'Backup'), el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own. An exported file has your notes and small previews, not the full photos.'),
+  out.push(part('database-backup', 'Backup', el('p', { class: 'hint' }, 'The server keeps 14 daily copies. You can also save your own. An exported file has your notes and small previews, not the full photos.'),
     el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn', onclick: download }, icon('download'), 'Export'), el('button', { type: 'button', class: 'btn', onclick: () => file.click() }, icon('upload'), 'Import'), file)));
-  out.push(el('section', {}, el('h2', {}, 'Quick typing'), el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“milk x2” or “2x milk” on a shopping list or checklist sets how many.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
+  out.push(part('keyboard', 'Quick typing', el('p', { class: 'hint' }, '“milk, eggs, bread” adds three things.'), el('p', { class: 'hint' }, '“milk x2” or “2x milk” on a shopping list or checklist sets how many.'), el('p', { class: 'hint' }, '“gift sam: headphones” saves an idea for Sam, and makes the list if needed.'), el('p', { class: 'hint' }, '“groceries: batteries” goes straight to that list. The first few letters are enough.')));
   main.replaceChildren(...out);
 }
 /* iOS only installs a Shortcut file that was signed on a Mac, so this one is made by hand. The address holds a key that can only add. */
