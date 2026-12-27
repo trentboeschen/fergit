@@ -295,6 +295,7 @@ with sync_playwright() as p:
     # look and motion: follow the device until forced, from the first paint on, and tell other tabs
     for scheme,reduce,mode,motion in(('light','no-preference','Dark','Off'),('dark','reduce','Light','On')):
         cl=b.new_context(**ph,color_scheme=scheme,reduced_motion=reduce); L=cl.new_page(); L.on('pageerror',lambda e:errs.append(str(e))); L.goto(U+'#/settings'); K=cl.new_page(); K.goto(U+'#/settings')
+        ck('settings cards '+scheme,L.evaluate("[...document.querySelectorAll('#main > section')].every(s=>s.querySelector('h2 .badge svg').childElementCount) && [...document.querySelectorAll('.part .pick')].every(p=>new Set([...p.children].map(b=>b.offsetTop)).size===1)"))
         now=lambda g:g.evaluate("[getComputedStyle(document.body).backgroundColor==='rgb(14, 23, 21)',getComputedStyle(document.documentElement).colorScheme==='dark',document.querySelector('meta[name=theme-color]').content==='#0E1715',!moves()]")
         pick=lambda g,what,t:g.click('[data-look=%s] >> text="%s"'%(what,t)); on=lambda g:g.locator('[data-look] [aria-pressed=true]').all_inner_texts()
         dark,calm=scheme=='dark',reduce=='reduce'; ck('follows the device '+scheme,now(L)==[dark]*3+[calm] and on(L)==['Same as device']*2)

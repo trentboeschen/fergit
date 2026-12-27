@@ -34,7 +34,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 ## When changing things
 - The icon is drawn in `logo/icon.svg`, with a smaller drawing in `logo/maskable.svg` for Android's crop. The PNGs are renders of them: `512`, `192` (rounded corners, clear outside), `apple` (180, square) and `maskable` (512, square). Render them again after an edit.
 - Never name a folder `icons`: Apache keeps that address for its own pictures, so the files in it are not found on the host. One missing file in `FILES` also stops the offline copy and updates.
-- Icons are Lucide's, vendored in `lucide.js`, which holds only the ones in use and says how to add one. Draw them with `icon(name)`, or `mark(type)` for a kind of list. `index.html` has two written out so the dock is complete at first paint. An icon has to tell something apart or show what a button does. The rows of choices in the dock have no room for more, and `e2e.py` checks that they fit.
+- Icons are Lucide's, vendored in `lucide.js`, which holds only the ones in use and says how to add one. Draw them with `icon(name)`, or `mark(type)` for a kind of list. `index.html` has two written out so the dock is complete at first paint. Each section of Settings is a card made by `part(icon, title, ...)`. An icon has to tell something apart or show what a button does. The rows of choices in the dock have no room for more, and `e2e.py` checks that they fit.
 - Add a new front end file to `FILES` in `sw.js`. There is no version to bump: devices compare the files themselves.
 - Run `python3 tests/e2e.py`.
 
