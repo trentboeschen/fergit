@@ -292,6 +292,20 @@ with sync_playwright() as p:
     M.fill('#box','milk'); M.click('.go:has-text("milk")'); M.wait_for_timeout(30); ck('found item lights up',M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1 and M.evaluate("main.getAnimations().length")==1); rest()
     M.fill('#box','Milk'); M.press('#box','Enter'); ck('already there lights up',live('milk')==1 and M.evaluate("document.querySelector('.restock.row').getAnimations().length")==1); rest()
     M.click('[aria-label=Back]'); rest(); M.click('[aria-label="Start Heading out"]'); M.wait_for_selector('.bar'); rest(); slow(True); M.click('text=Phone'); ck('bar grows from where it was',M.evaluate("document.querySelector('.bar i').offsetWidth")==0); slow(False); rest(); ck('bar ends right',M.evaluate("document.querySelector('.bar i').offsetWidth")>50)
+    # between screens: the next one works at once, the old one moves off as a copy, and nothing is left behind
+    x=lambda q:M.evaluate("q=>new DOMMatrix(getComputedStyle(document.querySelector(q)).transform).m41",q); left=lambda:M.locator('.was,.was-top,.was-dock,.going').count()
+    if M.locator('.plain').count()==0: M.click('[aria-label=Back]')
+    rest(); M.evaluate("commit([...Array(30).keys()].map(n=>newItem(null,'Note '+n)))"); rest(); M.evaluate("main.scrollTop=9999"); y=M.evaluate("main.scrollTop"); slow(True)
+    M.click('.row .go:has-text("Groceries")'); M.wait_for_selector('.was'); ck('next screen comes from the right',x('#main')==390 and x('.was')==0 and M.inner_text('#top h1')=='Groceries')
+    ck('old one stays where it was scrolled',M.evaluate("document.querySelector('.was').scrollTop")==y and M.evaluate("document.querySelector('.was').inert"))
+    M.evaluate("document.getAnimations().forEach(a=>a.currentTime=60)"); half=x('#main'); ck('quick off the mark '+str(half),0<half<200)
+    M.evaluate("location.hash='#/'"); M.wait_for_selector('.was.over'); ck('turning back halfway goes on from there',abs(x('.was')-half)<1 and x('#main')<0 and M.locator('.was').count()==1)
+    slow(False); rest(); ck('back to the same spot, copies gone',left()==0 and M.evaluate("main.scrollTop")==y)
+    M.click('[aria-label=Settings]'); M.wait_for_selector('.was'); ck('box leaves with the screen',M.evaluate("dock.inert&&!dock.hidden")); rest(); ck('box gone',left()==0 and M.evaluate("dock.hidden&&!dock.inert"))
+    M.click('[aria-label=Back]'); M.wait_for_selector('.was.over'); M.fill('#box','quick note'); M.press('#box','Enter'); ck('typing works while it turns',live('quick note')==1); rest(); ck('box is back',left()==0 and M.evaluate("!dock.hidden&&!dock.inert"))
+    for n in range(4): M.evaluate("n=>location.hash=n%2?'#/':'#/settings'",n); M.wait_for_timeout(40)
+    rest(); ck('fast turns end clean',left()==0 and not M.evaluate("dock.hidden||dock.inert") and M.inner_text('#top h1')=='Fergit' and M.evaluate("app.scrollLeft")==0)
+    M.wait_for_timeout(800); M.evaluate("Object.defineProperty(PopStateEvent.prototype,'hasUAVisualTransition',{get:()=>true})"); M.evaluate("location.hash='#/settings'"); M.wait_for_selector('h1:text-is("Settings")'); ck('a swipe is not moved twice',left()==0)
     # look and motion: follow the device until forced, from the first paint on, and tell other tabs
     for scheme,reduce,mode,motion in(('light','no-preference','Dark','Off'),('dark','reduce','Light','On')):
         cl=b.new_context(**ph,color_scheme=scheme,reduced_motion=reduce); L=cl.new_page(); L.on('pageerror',lambda e:errs.append(str(e))); L.goto(U+'#/settings'); K=cl.new_page(); K.goto(U+'#/settings')

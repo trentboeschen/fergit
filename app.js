@@ -658,7 +658,7 @@ function syncBadge() {
 function drawChips() {
   const text = $('box').value, box = $('chips');
   const l = getList(view.id);
-  if (aside()) return box.replaceChildren();
+  if (aside()) return;
   if (box.contains(document.activeElement) && document.activeElement.type === 'date') return;   // its picker is open
   if (!text.trim()) { life = null; picking = false; }
   const chip = (label, on, fn) => el('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onpointerdown: e => { if (document.activeElement === $('box')) e.preventDefault(); }, onclick: fn }, ...[label].flat());
@@ -724,7 +724,7 @@ function parts() {
   }
   return out;
 }
-const beforeDraw = () => ({ scene: finding ? '' : scene, parts: parts(), bars: new Map([...document.querySelectorAll('[data-bar]')].map(b => [b.dataset.bar, b.firstChild.offsetWidth])) });
+const beforeDraw = () => ({ scene: finding ? '' : scene, parts: parts(), bars: new Map([...$('main').querySelectorAll('[data-bar]')].map(b => [b.dataset.bar, b.firstChild.offsetWidth])) });
 function showChange(old) {
   const now = parts(), t = performance.now();
   scene = finding ? '' : [view.name, view.id, view.group, !!view.shop].join(' ');
@@ -738,7 +738,7 @@ function showChange(old) {
     for (const [path, n] of now) if (isTicked(n) && had(path) && !isTicked(old.parts.get(path))) start(n, 'tick');
     /* More than this at once is a new page rather than a change to follow. */
     if (came.length + went.length <= 12) { for (const n of came) start(n, 'open'); for (const o of went) foldAway(o, now); }
-    for (const b of document.querySelectorAll('[data-bar]')) if (old.bars.has(b.dataset.bar)) b.firstChild.animate([{ width: old.bars.get(b.dataset.bar) + 'px' }, { width: b.firstChild.style.width }], { duration: 250, easing: EASE });
+    for (const b of $('main').querySelectorAll('[data-bar]')) if (old.bars.has(b.dataset.bar)) b.firstChild.animate([{ width: old.bars.get(b.dataset.bar) + 'px' }, { width: b.firstChild.style.width }], { duration: 250, easing: EASE });
   }
   for (const n of new Set([...landed.keys()].map(id => landing(id, now)))) if (n) {
     if (!old.scene && moves() && landed.get(n.dataset.r)) start(n, 'open');   // the box was showing results, so there is nothing to compare with
@@ -766,13 +766,57 @@ function landing(id, now) {
   const l = getList(recs.get(id).list), rows = [...now.values()].filter(n => !n.inert);
   for (const x of [id, l && l.id, l && l.group]) { const n = x && rows.find(n => n.dataset.r === x); if (n) return n; }
 }
-/* Going into something comes from the right, going back from the left. */
+/* Going from screen to screen. The new one is drawn and works at once, and slides in from the right while a copy of the
+   old one moves off. Going back is the reverse. Only transforms and opacity move, so a phone can keep it smooth.
+   The curve covers most of the way in the first third, which keeps it quick. */
+const TURN = 300, GLIDE = 'cubic-bezier(.32, .72, 0, 1)';
 const depth = v => ({ home: 0, group: 1, settings: 1 })[v.name] ?? 2;
-function turnPage(from) {
-  const same = from.name === view.name && from.id === view.id && from.group === view.group;
-  if (!same && !swiped && moves()) for (const n of [$('main'), $('top').querySelector('h1')])
-    n.animate([{ transform: `translateX(${depth(view) < depth(from) ? -28 : 28}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 180, easing: EASE });
+const place = v => [v.name, v.id, v.group].join(' ');
+const spots = new Map();   // how far each screen was scrolled, to come back to the same spot
+let turning = [];          // what puts things in order when a turn ends, or when the next one starts first
+const endTurn = () => { const all = turning; turning = []; for (const end of all) end(); };
+/* The screen as it is, taken before the next one is drawn. */
+function leaving() {
+  const main = $('main'), top = $('top'), dock = $('dock');
+  if (!finding) spots.set(place(view), main.scrollTop);
+  const x = turning.length ? new DOMMatrix(getComputedStyle(main).transform).m41 : 0;   // still sliding when the next tap came
+  endTurn();
+  return { view, x, y: main.scrollTop, main: [...main.childNodes], at: main.offsetTop, tall: main.offsetHeight,
+    top: [...top.childNodes], cls: top.className, high: top.offsetHeight, dock: dock.offsetHeight };
+}
+function turnPage(old) {
+  const skip = place(old.view) === place(view) || swiped || !moves();
   swiped = false;
+  if (skip) return;
+  const main = $('main'), top = $('top'), dock = $('dock'), back = depth(view) < depth(old.view), way = back ? -1 : 1;
+  const go = (n, from, to, ms = TURN) => n.animate([from, to], { duration: ms, easing: GLIDE, fill: 'backwards' });
+  const copy = (cls, y, h, kids) => { const n = el('div', { class: cls, inert: true, 'aria-hidden': 'true' }, kids); n.style.top = y + 'px'; n.style.height = h + 'px'; $('app').append(n); turning.push(() => n.remove()); return n; };
+  /* The screen on top crosses the whole width and the one beneath only a part. On a wide window that is too far to travel. */
+  const wide = innerWidth > 680, w = main.offsetWidth, far = wide ? 72 : w, near = wide ? 72 : w * .28;
+  const put = (x, o) => ({ transform: `translateX(${x}px)`, opacity: o });
+  const was = copy('was' + (back ? ' over' : ''), old.at, old.tall, old.main); was.scrollTop = old.y;
+  go(was, put(old.x, 1), put(back ? far : -near, wide ? 0 : back ? 1 : .4), wide ? 140 : TURN).onfinish = () => { was.hidden = true; };
+  const last = go(main, put(way * (back ? near : far), wide ? 0 : back ? .4 : 1), put(0, 1));
+  last.onfinish = () => { if (was.isConnected) endTurn(); };
+  /* The bar at the top stays, only what it says changes. A back button in both is left alone. */
+  const both = old.cls === 'sub' && top.className === 'sub', head = copy('was-top ' + old.cls, 0, old.high, old.top);
+  if (both) head.firstElementChild.style.visibility = 'hidden';
+  go(head, { opacity: 1 }, { opacity: 0 }, 160).onfinish = () => { head.hidden = true; };
+  go(head.querySelector('h1'), put(0, 1), put(-way * 40, 1), 160);
+  for (const n of top.children) if (n.tagName === 'H1') go(n, put(way * 56, 0), put(0, 1)); else if (!both || n !== top.firstElementChild) go(n, { opacity: 0 }, { opacity: 1 });
+  /* So does the box at the bottom. It leaves only for screens without it, and otherwise grows or shrinks to fit its chips. */
+  const now = dock.offsetHeight, d = now - old.dock, down = { transform: 'translateY(100%)' }, up = { transform: 'none' };
+  if (old.dock && !now) {
+    dock.inert = true; dock.hidden = false; dock.classList.add('going');
+    turning.push(() => { dock.inert = false; dock.classList.remove('going'); dock.hidden = aside(); });
+    go(dock, up, down);
+  } else if (!old.dock && now) go(dock, down, up);
+  else if (now) {
+    go($('chips'), { opacity: .4 }, { opacity: 1 }, 200);
+    if (d) go($('toast'), { transform: `translateY(${d}px)` }, up);
+    if (d > 0) go(dock, { clipPath: `inset(${d}px 0 0 round 22px 22px 0 0)` }, { clipPath: 'inset(0 0 0 round 22px 22px 0 0)' });
+    if (d < 0) go(copy('was-dock', dock.offsetTop + d, 44 - d, []), up, { transform: `translateY(${-d}px)` });
+  }
 }
 /* The arrow leaves the button and the next one arrives: it is saved, and the box is ready again. */
 const sentOff = () => moves() && $('add').firstElementChild.animate([{ transform: 'none' }, { transform: 'translateY(-38px)', offset: .5 }, { transform: 'translateY(38px)', offset: .5 }, { transform: 'none' }], { duration: 260, easing: 'ease-in-out' });
@@ -787,21 +831,21 @@ function render() {
     finding = found.length > 0;
     main.replaceChildren(...(finding ? found : view.id ? drawList(getList(view.id)) : view.group ? drawGroup(recs.get(view.group)) : drawHome()));
   }
-  $('dock').hidden = aside();
+  $('dock').hidden = aside() && !$('dock').inert;
   drawChips(); showChange(old); main.scrollTop = y;
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
 }
 function route() {
-  const from = drawn && view, h = location.hash.slice(2).split('/');
+  const old = drawn && leaving(), h = location.hash.slice(2).split('/');
   view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1], shop: h[2] === 'get' } : h[0] === 'g' && recs.has(h[1]) ? { name: 'group', id: null, group: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
   if (view.name === 'archive') drawArchive();
   target = null; kitMode = ''; ranked = null; openDone = !!(reveal && reveal.done);
-  render(); $('main').scrollTop = 0;
-  if (from) turnPage(from);
+  render(); $('main').scrollTop = old && depth(view) < depth(old.view) && spots.get(place(view)) || 0;
   const at = reveal && document.querySelector('[data-k="t' + reveal.id + '"]');
   if (at) { at.scrollIntoView({ block: 'center' }); at.focus({ preventScroll: true }); start(at.closest('.row'), 'flash'); }
   reveal = null;
   if (view.name === 'settings') drawSettings(h[0] === 'pair' ? h[1] : '');
+  if (old) turnPage(old);
 }
 
 /* ---------- toast ---------- */
@@ -1202,8 +1246,12 @@ document.addEventListener('keydown', e => {
     e.preventDefault(); all[(Math.max(0, all.indexOf(at)) + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
   } else if (at !== box && e.key.length === 1 && e.key !== ' ') { if (e.key === '/') e.preventDefault(); box.focus(); }
 });
-/* A swipe back already moves the page on some browsers, so it isn't moved twice. This fires before hashchange. */
-addEventListener('popstate', e => swiped = !!e.hasUAVisualTransition);
+/* A swipe back moves the page by itself, so it isn't moved twice. Newer browsers say so. On an older iPhone it was a swipe
+   if nothing was tapped just before. This fires before hashchange. */
+let tapped = 0;
+for (const kind of ['click', 'submit', 'keydown']) document.addEventListener(kind, () => tapped = performance.now(), true);
+const apple = navigator.vendor.startsWith('Apple') && navigator.maxTouchPoints > 0;
+addEventListener('popstate', e => swiped = e.hasUAVisualTransition ?? (apple && performance.now() - tapped > 700));
 addEventListener('hashchange', route);
 if (window.visualViewport) {
   const vv = visualViewport, fit = () => {

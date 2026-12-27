@@ -20,10 +20,10 @@ body, button, input, select, textarea { font: 400 17px/1.35 var(--sans); }
 button { color: inherit; background: none; border: 0; padding: 0; cursor: pointer; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
 
-#app { position: fixed; inset: 0 0 auto; height: 100dvh; display: flex; flex-direction: column; max-width: 680px; margin: 0 auto; }
-#top { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: calc(8px + env(safe-area-inset-top)) 12px 4px 20px; }
-#top h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
-#top.sub { padding-left: 6px; }
+#app { position: fixed; inset: 0 0 auto; height: 100dvh; display: flex; flex-direction: column; max-width: 680px; margin: 0 auto; overflow: hidden; overflow: clip; }
+:is(#top, .was-top) { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: calc(8px + env(safe-area-inset-top)) 12px 4px 20px; }
+:is(#top, .was-top) h1 { flex: 1; min-width: 0; margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+:is(#top, .was-top).sub { padding-left: 6px; }
 .icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: var(--soft); flex: none; }
 /* A Lucide icon. Next to words in a button it is a little smaller. */
 .i { flex: none; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -31,7 +31,8 @@ button { color: inherit; background: none; border: 0; padding: 0; cursor: pointe
 .sync { font-size: 14px; color: var(--soft); padding: 10px 6px; }
 .sync.off { color: var(--bad); }
 
-#main { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 4px 16px 28px; }
+#main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+:is(#main, .was) { padding: 4px 16px 28px; background: var(--bg); }
 section { margin: 0 0 24px; }
 h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 4px 8px; font-size: 15px; font-weight: 650; color: var(--soft); }
 h2 button, h2 .note { margin-left: auto; }
@@ -154,3 +155,9 @@ dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; pa
 :root:not(.still) dialog[open]::backdrop { animation: dim .18s ease-out; }
 @keyframes rise { from { transform: translateY(28px); opacity: 0; } }
 @keyframes dim { from { opacity: 0; } }
+/* What stands in for the screen being left, while it moves off. */
+.was, .was-top, .was-dock, #dock.going { position: absolute; left: 0; right: 0; pointer-events: none; }
+.was { overflow: hidden; }
+#main, #top { position: relative; } #main { z-index: 1; } .was.over { z-index: 2; }
+#dock, #toast { position: relative; z-index: 4; } #dock.going { position: absolute; bottom: 0; }
+.was-dock { z-index: 3; background: var(--dock); border-radius: 22px 22px 0 0; }
