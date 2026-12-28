@@ -5,6 +5,7 @@ Fast lists of things to remember. A single-user, offline-first PWA with a small 
 - **Checklists** start fresh every time ("heading out"), with one-off extras.
 - **Ideas** collect under a person or event, and resurface as its date gets close.
 - **Shopping** lists keep everything you buy at a store, with what you check most often at the top.
+- **Vehicles** keep a history of oil changes, tire rotations and other service, with the mileage and a reminder for the next one.
 
 Type `milk, eggs, bread` to add three things, or `gift sam: headphones` to file an idea for Sam.
 
@@ -14,13 +15,15 @@ On a shopping list, tick what you need, then tap To get for only those and check
 
 Tap + on a ticked item to get more than one, or type `milk x2`. The quantity stays with the item for next time. Any item's quantity can also be set from its three dots.
 
+Make one Vehicle list for each car. Tap Oil change, Tire rotation or General maintenance, enter the mileage and save. Oil changes and tire rotations get a reminder six months on, which you can change or turn off. Under Also done, tick anything else from the same visit, such as a cabin air filter. A service shows on the home screen from four weeks before its reminder until you record the next one. Fergit doesn't send notifications. To see when something was last done, type it in the box, such as `cabin`. Anything you type and save on the list itself is something to do.
+
 While you type on a list, things already on any of your lists show up to add with a tap. The same works after a list's name (`costco: cof`) or with its chip picked.
 
 The same box finds things. Matches show as you type, tap one to open it, or press Enter to save what you typed. On a keyboard, just start typing; arrows pick a match and Escape clears.
 
 A new note in the Inbox is for today: it moves to the archive at 4 the next morning. Tap Keep after saving to make it stay. While typing, tap the Today chip for a few days, a week or a date. To change it later, tap the three dots on the note. Ideas and photos stay unless you give them a day, and so does anything sent by a Shortcut or script.
 
-The share button on a list opens your device's share options with what is still open on it: what to get, what is left on a checklist, or the ideas not yet done. Send it in Messages or save it to Notes. To print it, tap the three dots, then Print. Where a browser has no share options, the list is copied instead.
+The share button on a list opens your device's share options with what is still open on it: what to get, what is left on a checklist, the ideas not yet done, or a vehicle's service history. Send it in Messages or save it to Notes. To print it, tap the three dots, then Print. Where a browser has no share options, the list is copied instead.
 
 Nothing is deleted. Notes you check off, archive or let expire go to Settings > Open archive, where you can find and restore them. They don't show up anywhere else.
 

@@ -4,14 +4,14 @@
   --bg: #F3F6F5; --card: #FFFFFF; --ink: #14211E; --soft: #586A65; --line: #DCE4E1;
   --dock: #12312B; --dock-ink: #F1F7F5; --dock-soft: #A9C2BB; --dock-line: #2F5148;
   --sun: #F2B632; --sun-ink: #2A1F00;
-  --kit: #1F6FB2; --stash: #A23E78; --restock: #1C7F58; --inbox: #7A6A1E; --bad: #B3362B;
+  --kit: #1F6FB2; --stash: #A23E78; --restock: #1C7F58; --car: #A8501C; --inbox: #7A6A1E; --bad: #B3362B;
 }
 /* look.js sets 'dark' and 'still' on <html>, from Settings or else from the device. */
 :root.dark {
   color-scheme: dark;
   --bg: #0E1715; --card: #172320; --ink: #E8F0ED; --soft: #9BADA7; --line: #273733;
   --dock: #1B3931; --dock-line: #38594F;
-  --kit: #74B4EA; --stash: #E58DBE; --restock: #6CCBA0; --inbox: #D8C46A; --bad: #F08A7F;
+  --kit: #74B4EA; --stash: #E58DBE; --restock: #6CCBA0; --car: #EDA073; --inbox: #D8C46A; --bad: #F08A7F;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -59,6 +59,8 @@ h2 button, h2 .note { margin-left: auto; }
 .qty.off, .qty.got button { visibility: hidden; } .qty.got b { color: var(--soft); }
 
 .until { margin-left: auto; padding-left: 4px; color: var(--soft); font-size: 14px; white-space: nowrap; flex: none; }
+.row .go .end { margin-left: auto; color: var(--soft); }
+.row .go .due { color: var(--ink); } .row .late { color: var(--bad); font-weight: 600; }
 .rows + .rows { margin-top: 10px; }
 /* Settings: a card for each part, with its name and icon in a strip across the top. */
 .part { margin-bottom: 20px; padding: 0 16px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
@@ -76,10 +78,10 @@ h2 button, h2 .note { margin-left: auto; }
 /* The box shape says what checking does: square comes back next time, round is put away. */
 .tick { flex: none; width: 26px; height: 26px; border: 2px solid var(--c); display: grid; place-items: center; }
 .tick svg { width: 18px; height: 18px; stroke: var(--card); stroke-width: 3; opacity: 0; }
-.kit .tick, .restock .tick { border-radius: 8px; } .stash .tick, .inbox .tick { border-radius: 50%; }
+.kit .tick, .restock .tick { border-radius: 8px; } .stash .tick, .car .tick, .inbox .tick { border-radius: 50%; }
 .on .tick, .want .tick { background: var(--c); } .on .tick svg, .want .tick svg { opacity: 1; }
 .on .label { color: var(--soft); text-decoration: line-through; }
-.kit { --c: var(--kit); } .stash { --c: var(--stash); } .restock { --c: var(--restock); } .inbox { --c: var(--inbox); }
+.kit { --c: var(--kit); } .stash { --c: var(--stash); } .restock { --c: var(--restock); } .car { --c: var(--car); } .inbox { --c: var(--inbox); }
 .mark { width: 22px; height: 22px; color: var(--c, var(--soft)); }
 .tag { font-size: 14px; color: var(--soft); }
 
@@ -127,6 +129,11 @@ dialog::backdrop { background: rgb(5 20 16 / .5); }
 dialog h3 { margin: 0 0 14px; font-size: 20px; }
 label.f, .f { display: block; margin: 0 0 14px; font-size: 15px; font-weight: 600; color: var(--soft); }
 .f input:not([type=checkbox], .date input) { display: block; width: 100%; height: 48px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 17px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.two .f { min-width: 0; } .two input { min-width: 0; -webkit-appearance: none; appearance: none; }
+.f .hint { margin: 4px 0 8px; font-weight: 400; }
+/* Four choices on one line of a phone. */
+.pick.tight { flex-wrap: nowrap; gap: 6px; } .pick.tight button { flex: auto; padding: 6px 4px; font-size: 15px; }
 .number { display: flex; gap: 8px; margin-top: 6px; }
 .f .number input:not([type=checkbox]) { width: 88px; margin: 0; text-align: center; -moz-appearance: textfield; appearance: textfield; }
 .number input::-webkit-inner-spin-button { display: none; }
@@ -183,5 +190,6 @@ dialog form > .acts { position: sticky; bottom: -20px; margin: 0 -20px -20px; pa
   .sheet-paper h1 { margin: 0 0 16px; font-size: 24px; }
   .sheet-paper ul { margin: 0; padding: 0; list-style: none; } .sheet-paper .long { columns: 2; column-gap: 32px; }
   .sheet-paper li { position: relative; padding: 5px 0 5px 28px; break-inside: avoid; overflow-wrap: anywhere; }
+  .sheet-paper .past { padding-left: 0; } .sheet-paper .past::before { display: none; }
   .sheet-paper li::before { content: ""; position: absolute; left: 0; top: 8px; width: 15px; height: 15px; border: 1.5px solid #000; border-radius: 4px; }
 }

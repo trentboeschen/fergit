@@ -3,7 +3,7 @@
 
 const DATA = __DIR__ . '/../data';
 const PAGE = 500;
-const KINDS = ['list', 'item', 'group', 'check'];   // a device only sends the kinds this names
+const KINDS = ['list', 'item', 'group', 'check', 'service'];   // a device only sends the kinds this names
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');

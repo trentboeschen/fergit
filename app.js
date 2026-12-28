@@ -19,7 +19,7 @@ const svg = (shapes, cls) => {
 /* By its Lucide name, from lucide.js. Without that file the app still works, only bare. */
 const icon = (name, cls = '') => svg((window.LUCIDE || {})[name] || [], ('i ' + cls).trim());
 /* What kind of list something is or sits in, in that kind's color. */
-const MARKS = { inbox: 'inbox', restock: 'shopping-cart', kit: 'list-checks', stash: 'lightbulb', group: 'folder' };
+const MARKS = { inbox: 'inbox', restock: 'shopping-cart', kit: 'list-checks', stash: 'lightbulb', car: 'car', group: 'folder' };
 const mark = type => icon(MARKS[type], 'mark ' + type);
 const uid = () => [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
 const norm = s => s.trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
@@ -61,11 +61,11 @@ function nameOf(url) {
 }
 const linkName = (i, url) => i.names && i.names[url] ? [i.names[url], new URL(href(url)).hostname.replace(/^(www|m)\./, '')] : nameOf(url);
 /* An item as readable words, for messages, labels and finding. */
-const say = i => pieces(i.text).map(p => p.url ? linkName(i, p.url)[0] : p).join('') || photoName(i);
+const say = i => i.kind === 'service' ? SERVICES[i.what][0] : pieces(i.text).map(p => p.url ? linkName(i, p.url)[0] : p).join('') || photoName(i);
 /* A photo needs no name: the first line of its text will do. */
 const photoName = i => { const t = (i.words || '').split('\n').map(s => s.trim()).find(Boolean) || 'Photo'; return t.length > 60 ? t.slice(0, 59) + '…' : t; };
 /* An item as elements. Inside a button the links can't be links, so they are only text. */
-const pretty = (i, live) => !i.text ? [photoName(i)] : pieces(i.text).flatMap(p => {
+const pretty = (i, live) => i.kind === 'service' ? [say(i)] : !i.text ? [photoName(i)] : pieces(i.text).flatMap(p => {
   if (!p.url) return p;
   const [name, site] = linkName(i, p.url);
   return [live ? el('a', { href: href(p.url), target: '_blank', rel: 'noopener noreferrer' }, name) : name, site && el('span', { class: 'site' }, ' ' + site)];
@@ -265,10 +265,11 @@ const TYPES = {
   restock: ['Shopping', 'Things you buy again, the most often checked first.'],
   kit: ['Checklist', 'The same things each time. Starts fresh every use.'],
   stash: ['Ideas', 'Saved for a person, event or someday.'],
+  car: ['Vehicle', 'Oil changes and other service, with a reminder for the next.'],
 };
 function grouped() {
   if (index) return index;
-  const all = [], items = new Map(), archive = [], tally = new Map();
+  const all = [], items = new Map(), services = new Map(), archive = [], tally = new Map();
   for (const r of recs.values()) {
     if (r.deleted || r.kind === 'group') continue;
     if (r.kind === 'check') {
@@ -278,7 +279,9 @@ function grouped() {
     }
     const gone = away(r), old = gone || (r.kind === 'item' && pastExtra(r));
     if (old) archive.push({ r, ...old });
-    if (!gone) all.push(r);
+    if (gone) continue;
+    if (r.kind !== 'service') all.push(r);
+    else if (services.has(r.list)) services.get(r.list).push(r); else services.set(r.list, [r]);
   }
   for (const i of all) {
     if (i.kind !== 'item') continue;
@@ -286,7 +289,8 @@ function grouped() {
     items.has(id) ? items.get(id).push(i) : items.set(id, [i]);
   }
   for (const group of items.values()) group.sort((a, b) => a.order - b.order);
-  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items, tally, archive: archive.sort((a, b) => b.at - a.at) };
+  for (const group of services.values()) group.sort((a, b) => b.day.localeCompare(a.day) || b.created - a.created);
+  return index = { lists: all.filter(r => r.kind === 'list').sort((a, b) => a.created - b.created), items, services, tally, archive: archive.sort((a, b) => b.at - a.at) };
 }
 const lists = () => [...grouped().lists];
 const getList = id => { const l = id && recs.get(id); return l && !l.deleted && !l.archived ? l : null; };
@@ -299,7 +303,7 @@ const itemsOf = id => [...(grouped().items.get(id) || [])];
 const normed = new WeakMap();   // records are replaced, never edited, so this can't go stale
 const itemKey = i => { let k = normed.get(i); if (k == null) normed.set(i, k = norm(i.text)); return k; };
 const findable = new WeakMap();
-const findKey = i => { let k = findable.get(i); if (k == null) findable.set(i, k = i.photo ? norm(['photo', say(i), i.text, i.words || ''].join(' ')) : urlsIn(i.text).length ? norm(say(i)) + ' ' + itemKey(i) : itemKey(i)); return k; };
+const findKey = i => { let k = findable.get(i); if (k == null) findable.set(i, k = i.kind === 'service' ? norm([say(i), ...i.extras, i.note].join(' ')) : i.photo ? norm(['photo', say(i), i.text, i.words || ''].join(' ')) : urlsIn(i.text).length ? norm(say(i)) + ' ' + itemKey(i) : itemKey(i)); return k; };
 const kitItems = l => itemsOf(l.id).filter(i => !i.once || i.once === (l.run || 'next'));
 const kitLeft = l => kitItems(l).filter(i => i.done !== l.run);
 const openItems = l => l.type === 'kit' ? (l.run ? kitLeft(l) : kitItems(l)) : itemsOf(l.id).filter(i => !i.done);
@@ -328,6 +332,24 @@ function byTimes(l) {
   const at = i => ranked.at.get(i.id) ?? -1;
   return items.sort((a, b) => at(a) - at(b) || b.created - a.created || b.order - a.order);
 }
+
+/* ---------- vehicles: each service done is its own record ----------
+   'day' is when it was done, 'miles' the mileage (0 if not given), 'extras' what else was done and 'next' the reminder ('' for none).
+   Only the newest of a kind reminds, so recording a service also settles the reminder before it. */
+const SERVICES = {   // name, icon, months until the next one, what is often done along with it
+  oil: ['Oil change', 'droplet', 6, ['Oil filter', 'Engine air filter', 'Cabin air filter', 'Wiper blades', 'Washer fluid', 'Coolant check', 'Brake fluid check', 'Tire pressure', 'Battery test', 'Belts and hoses check']],
+  tires: ['Tire rotation', 'circle-dot', 6, ['Tire balancing', 'Wheel alignment', 'Tire pressure', 'Tread depth check', 'Flat repair', 'New tires', 'Brake inspection', 'Brake pads']],
+  general: ['General maintenance', 'wrench', 0, ['Engine air filter', 'Cabin air filter', 'Wiper blades', 'Battery', 'Lights and bulbs', 'Spark plugs', 'Belts and hoses', 'Brake inspection', 'Brake pads', 'Brake fluid', 'Coolant flush', 'Transmission fluid', 'Power steering fluid', 'Differential fluid', 'Fuel filter', 'Wheel alignment', 'State inspection']],
+};
+const servicesOf = id => grouped().services.get(id) || [];
+/* The same day some months on, or the last one of a shorter month. */
+function monthsOn(day, n) { const d = asDate(day), end = new Date(d.getFullYear(), d.getMonth() + n + 1, 0); return dayOf(new Date(end.getFullYear(), end.getMonth(), Math.min(d.getDate(), end.getDate()))); }
+const dayText = day => asDate(day).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: day.slice(0, 4) === dayPlus(0).slice(0, 4) ? undefined : 'numeric' });
+const milesText = n => n.toLocaleString() + ' mi';
+const doneAt = s => dayText(s.day) + (s.miles ? ' · ' + milesText(s.miles) : '');
+const alsoDone = s => [...s.extras, s.note].filter(Boolean).join(', ');
+/* The newest of each kind that has a reminder, with the days left until it. */
+const dues = l => Object.keys(SERVICES).map(what => servicesOf(l.id).find(s => s.what === what)).filter(s => s && s.next).map(s => ({ s, days: Math.round((asDate(s.next) - asDate(dayPlus(0))) / 864e5) }));
 
 /* Same ids on every device, dated 1, so a synced copy always wins over a fresh one. */
 function seed() {
@@ -483,7 +505,7 @@ function matches(text) {
   if (toks.join('').length < 2) return [];
   const found = [...groups(), ...all].filter(l => toks.every(t => has(norm(l.name), t)));
   for (const l of [null, ...all]) {
-    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null) : l.type === 'kit' ? kitItems(l) : itemsOf(l.id);
+    const name = l ? norm(l.name) : '', items = !l ? itemsOf(null) : l.type === 'kit' ? kitItems(l)  : l.type === 'car' ? [...itemsOf(l.id), ...servicesOf(l.id)] : itemsOf(l.id);
     for (const i of items) if (fits(i, name, toks)) found.push(i);
   }
   const put = r => r.kind === 'item' && r.done ? 1 : 0;
@@ -520,14 +542,14 @@ function openMatch(r) {
   if (r.kind === 'group') { if (view.group === r.id) route(); else location.hash = '#/g/' + r.id; return; }
   const id = r.kind === 'list' ? r.id : getList(r.list) ? r.list : null;
   if (!id) { render(); return editItem(r); }
-  reveal = r.kind === 'item' ? r : null;
+  reveal = r.kind === 'list' ? null : r;
   if (location.hash === '#/l/' + id) route(); else location.hash = '#/l/' + id;
 }
 const matchRow = r => {
   if (r.kind === 'group') return groupRow(r);
   const l = r.kind === 'list' ? r : getList(r.list);
   return el('div', { class: 'row' }, el('button', { type: 'button', class: 'go pad', onclick: () => openMatch(r), 'data-k': 'm' + r.id },
-    mark(l ? l.type : 'inbox'), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind === 'item' && el('small', {}, l ? l.name : 'Inbox'))),
+    mark(l ? l.type : 'inbox'), el('span', {}, r.kind === 'list' ? r.name : pretty(r), r.kind !== 'list' && el('small', {}, l ? l.name : 'Inbox', r.kind === 'service' && ' · ' + doneAt(r)))),
     r.thumb && el('button', { type: 'button', class: 'thumb', 'aria-label': 'Open photo ' + say(r), onclick: () => editItem(r) }, el('img', { src: r.thumb, alt: '' })));
 };
 function typed() {
@@ -594,13 +616,28 @@ function drawHome() {
   /* Notes with a last day come first, so the ones that stay can pile up without burying them. */
   const inbox = itemsOf(null), stacks = [inbox.filter(i => i.until), inbox.filter(i => !i.until)].filter(g => g.length);
   if (stacks.length) out.push(el('section', { 'data-r': 'inbox' }, el('h2', {}, 'Inbox'), stacks.map(g => el('div', { class: 'rows', 'data-r': g[0].until ? 'dated' : 'kept' }, g.map(i => itemRow(i, null))))));
-  const soonLists = all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0 && d.days <= 28).sort((a, b) => a[1].days - b[1].days);
-  if (soonLists.length) out.push(block('Coming up', soonLists.map(([l, d]) => el('div', { class: 'row', 'data-r': 'c' + l.id },
-    el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, mark('stash'),
-      el('span', {}, l.name, el('small', {}, dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved')))))));
+  /* A date for ideas goes by, but a service stays here until it is done. */
+  const coming = [...all.filter(l => l.type === 'stash').map(l => [l, nextDate(l)]).filter(([, d]) => d && d.days >= 0).map(([l, d]) => ({ l, days: d.days, id: 'c' + l.id, name: l.name, small: dayWords(d.days) + ', ' + plural(openItems(l).length, 'idea') + ' saved' })),
+    ...all.filter(l => l.type === 'car').flatMap(l => dues(l).map(({ s, days }) => ({ l, days, id: 'c' + l.id + s.what, name: say(s), small: [l.name + ' · ', dueText(s, days)] })))].filter(c => c.days <= 28).sort((a, b) => a.days - b.days);
+  if (coming.length) out.push(block('Coming up', coming.map(({ l, id, name, small }) => el('div', { class: 'row', 'data-r': id },
+    el('button', { type: 'button', class: 'go pad', onclick: () => location.hash = '#/l/' + l.id }, mark(l.type), el('span', {}, name, el('small', {}, small)))))));
   out.push(block('Lists', [...groups().map(groupRow), ...all.filter(l => !groupOf(l) && !(l.type === 'kit' && l.run)).map(listRow)],
   el('button', { type: 'button', onclick: () => editList(null) }, icon('plus'), 'New list')));
   return out;
+}
+
+const dueText = (s, days) => days < 0 ? el('span', { class: 'late' }, 'Was due ' + dayText(s.next)) : days <= 28 ? 'Due ' + (days < 2 ? dayWords(days).toLowerCase() : dayWords(days).replace('In', 'in')) : 'Due ' + dayText(s.next);
+/* The three services with when each is due, what is still to do, and everything that was done. */
+function drawCar(l) {
+  const all = servicesOf(l.id), due = new Map(dues(l).map(d => [d.s.what, d])), open = openItems(l);
+  return [block('Record a service', Object.entries(SERVICES).map(([what, [name, pic]]) => {
+    const last = all.find(s => s.what === what), d = due.get(what);
+    return el('div', { class: 'row', 'data-r': what }, el('button', { type: 'button', class: 'go pad', onclick: () => editService({ list: l.id, what }), 'data-k': 'w' + what },
+      icon(pic, 'mark car'), el('span', {}, name, el('small', {}, last ? 'Last ' + doneAt(last) : 'None recorded yet'), d && el('small', { class: 'due' }, dueText(d.s, d.days))), icon('plus', 'end')));
+  })),
+  open.length > 0 && block('To do', open.map(i => itemRow(i, l))),
+  all.length > 0 && block('History', all.map(s => el('div', { class: 'row', 'data-r': s.id }, el('button', { type: 'button', class: 'go pad', onclick: () => editService(s), 'data-k': 't' + s.id },
+    icon(SERVICES[s.what][1], 'mark car'), el('span', {}, say(s), el('small', {}, doneAt(s)), alsoDone(s) && el('small', {}, alsoDone(s)))))))].filter(Boolean);
 }
 
 function drawList(l) {
@@ -629,9 +666,10 @@ function drawList(l) {
   }
   const d = nextDate(l);
   if (d) out.push(el('h2', {}, dateWords(d.when), el('span', { class: 'note' }, dayWords(d.days))));
-  const need = mine.filter(i => !i.done), put = mine.filter(i => i.done).sort((a, b) => b.done - a.done);
+  if (l.type === 'car') out.push(...drawCar(l));
+  const need = l.type === 'car' ? [] : mine.filter(i => !i.done), put = mine.filter(i => i.done).sort((a, b) => b.done - a.done);
   if (need.length) out.push(block('', need.map(i => itemRow(i, l))));
-  else out.push(el('p', { class: 'hint' }, 'Nothing saved yet.'));
+  else if (l.type !== 'car') out.push(el('p', { class: 'hint' }, 'Nothing saved yet.'));
   if (put.length) out.push(el('details', { open: openDone, ontoggle: e => openDone = e.target.open }, el('summary', {}, 'Done (' + put.length + ')'), el('div', { class: 'rows', 'data-r': 'done' }, put.map(i => itemRow(i, l)))));
   return out;
 }
@@ -896,10 +934,11 @@ function route() {
 }
 
 /* ---------- sharing and printing a list: what is still open on it ---------- */
-const toShare = l => l.type === 'restock' ? byTimes(l).filter(i => !i.done) : openItems(l);
+const toShare = l => l.type === 'restock' ? byTimes(l).filter(i => !i.done) : l.type === 'car' ? [...openItems(l), ...servicesOf(l.id)] : openItems(l);
+const serviceLine = s => say(s) + ', ' + doneAt(s) + (alsoDone(s) ? ' · ' + alsoDone(s) : '');
 /* Plain lines, the name first: Notes makes that the title. A link keeps its address, after its title if it has one. */
-const asText = l => l.name + '\n\n' + toShare(l).map(i => (pieces(i.text).map(p => !p.url ? p : i.names && i.names[p.url] ? i.names[p.url] + ' ' + href(p.url) : p.url).join('') || photoName(i)) + many(i)).join('\n');
-const nothingOpen = l => !toShare(l).length && (toast(l.type === 'restock' ? 'Nothing to get. Tick what you need first.' : 'Nothing left on ' + l.name), true);
+const asText = l => l.name + '\n\n' + toShare(l).map(i => i.kind === 'service' ? serviceLine(i) : (pieces(i.text).map(p => !p.url ? p : i.names && i.names[p.url] ? i.names[p.url] + ' ' + href(p.url) : p.url).join('') || photoName(i)) + many(i)).join('\n');
+const nothingOpen = l => !toShare(l).length && (toast(l.type === 'restock' ? 'Nothing to get. Tick what you need first.' : l.type === 'car' ? 'Nothing recorded for ' + l.name + ' yet' : 'Nothing left on ' + l.name), true);
 async function shareList(l) {
   if (nothingOpen(l)) return;
   const text = asText(l);
@@ -915,7 +954,7 @@ addEventListener('beforeprint', () => {
   document.querySelectorAll('.sheet-paper').forEach(n => n.remove());
   if (!l) return;
   const items = toShare(l);
-  document.body.append(el('div', { class: 'sheet-paper' }, el('h1', {}, l.name), el('ul', { class: items.length > 24 ? 'long' : '' }, items.map(i => el('li', {}, say(i) + many(i))))));
+  document.body.append(el('div', { class: 'sheet-paper' }, el('h1', {}, l.name), el('ul', { class: items.length > 24 ? 'long' : '' }, items.map(i => el('li', { class: i.kind === 'service' && 'past' }, i.kind === 'service' ? serviceLine(i) : say(i) + many(i))))));
 });
 /* Some iOS versions ignore print() in an app opened from the Home Screen, without an error. */
 function printList(l) {
@@ -993,6 +1032,44 @@ function editItem(i) {
       !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(say(i) + ' archived', [['Undo', commit([{ ...recs.get(i.id), archived: Date.now() }])]]); } }, icon('archive'), 'Archive'))));
 }
 
+/* Records a service, or changes one when it has an id. The reminder follows the date until it is set by hand. */
+function editService(s) {
+  const isNew = !s.id, [name, , months, usual] = SERVICES[s.what], gone = s.archived, today = dayPlus(0), other = { oil: 'tires', tires: 'oil' }[s.what];
+  s = isNew ? { miles: 0, extras: [], note: '', day: today, next: months ? monthsOn(today, months) : '', ...s } : recs.get(s.id);
+  const extras = new Set(s.extras), before = Math.max(0, ...servicesOf(s.list).map(x => x.miles)), gaps = [[3, '3 months'], [6, '6 months'], [12, '1 year'], [0, 'None']];
+  const on = (n, day) => n ? monthsOn(day, n) : '';
+  let gap = (gaps.find(([n]) => on(n, s.day) === s.next) || [null])[0], both = false;   // null: a date of its own
+  const miles = el('input', { inputMode: 'numeric', autocomplete: 'off', maxLength: 11, enterKeyHint: 'done', value: s.miles ? s.miles.toLocaleString() : '', placeholder: before ? 'Last ' + before.toLocaleString() : '45,200' });
+  const day = el('input', { type: 'date', required: true, max: today, value: s.day, onchange: () => { if (gap !== null && day.value) next.value = on(gap, day.value); draw(); } });
+  const next = el('input', { type: 'date', value: s.next, onchange: () => { gap = next.value ? null : 0; draw(); } });
+  const note = el('input', { value: s.note, enterKeyHint: 'done', placeholder: 'Shop, cost, parts' });
+  const pick = el('div', { class: 'pick tight' }), adds = el('div', { class: 'pick' }), also = el('p', { class: 'hint' });
+  const b = (label, sel, fn) => el('button', { type: 'button', class: sel ? 'on' : '', 'aria-pressed': String(sel), onclick: () => { fn(); draw(); } }, label);
+  const draw = () => {
+    pick.replaceChildren(...gaps.map(([n, t]) => b(t, gap === n, () => { gap = n; next.value = on(n, day.value || today); })));
+    adds.replaceChildren(...(isNew && other ? [b(SERVICES[other][0], both, () => both = !both)] : []),
+      ...[...new Set([...usual, ...s.extras])].map(x => b(x, extras.has(x), () => extras.delete(x) || extras.add(x))));
+    also.hidden = !both; if (both) also.textContent = SERVICES[other][0] + ' is recorded too, with its own reminder on ' + dayText(monthsOn(day.value || today, SERVICES[other][2])) + '.';
+  };
+  draw();
+  openSheet(el('form', { onsubmit: e => {
+    e.preventDefault();
+    if (gone && !getList(s.list)) { sheet.close(); return bringBack(s); }
+    const made = { ...s, kind: 'service', day: day.value, miles: +miles.value.replace(/\.\d?$/, '').replace(/\D/g, ''), extras: [...extras], note: note.value.trim(), next: next.value, archived: 0 };
+    const out = isNew ? [{ ...made, id: uid(), created: Date.now() }] : [made];
+    if (both) out.push({ ...out[0], id: uid(), what: other, extras: [], note: '', next: monthsOn(made.day, SERVICES[other][2]) });
+    for (const x of out) landed.set(x.id, isNew);
+    const undo = commit(out); sheet.close();
+    if (gone) return toast(name + ' is back in ' + getList(s.list).name, [['Undo', undo]]);
+    if (isNew) toast(name + (both ? ' and ' + SERVICES[other][0].toLowerCase() : '') + ' recorded' + (made.next ? '. Next ' + dayText(made.next) : ''), [['Undo', undo]]);
+  } }, el('h3', {}, name),
+    el('div', { class: 'two' }, el('label', { class: 'f' }, 'Mileage', miles), el('label', { class: 'f' }, 'Date', day)),
+    el('div', { class: 'f' }, el('label', {}, 'Reminder', next), pick),
+    el('div', { class: 'f' }, 'Also done', also, adds), el('label', { class: 'f' }, 'Note', note),
+    el('div', { class: 'acts' }, el('button', { class: 'btn main' }, gone ? 'Restore' : 'Save'),
+      !isNew && !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(name + ' archived', [['Undo', commit([{ ...recs.get(s.id), archived: Date.now() }])]]); } }, icon('archive'), 'Archive'))));
+}
+
 function editGroup(g) {
   const name = el('input', { value: g.name, required: true });
   openSheet(el('form', { onsubmit: e => { e.preventDefault(); const n = name.value.trim(); if (!n) return; commit([{ ...recs.get(g.id), name: n }]); sheet.close(); } },
@@ -1010,7 +1087,7 @@ function editList(l, g = groupOf(l)) {
   const draw = () => {
     if (!l) types.replaceChildren(...Object.entries(TYPES).map(([k, [t, d]]) => el('button', { type: 'button', class: type === k ? 'on' : '', 'aria-pressed': String(type === k), onclick: () => { type = k; draw(); } },
       mark(k), el('span', {}, t, el('small', {}, d)))));
-    when.hidden = type !== 'stash';
+    when.hidden = type !== 'stash'; name.placeholder = type === 'car' ? 'Honda Civic' : 'Costco, Beach day, Sam’s birthday';
   };
   draw();
   openSheet(el('form', { onsubmit: e => {
@@ -1027,7 +1104,7 @@ function editList(l, g = groupOf(l)) {
       l && el('button', { type: 'button', class: 'btn', onclick: () => { sheet.close(); printList(l); } }, 'Print'),
       l && el('button', { type: 'button', class: 'btn end', onclick: () => {
         sheet.close(); const archived = Date.now();   // the same on all of them, so they come back together
-        const undo = commit([recs.get(l.id), ...itemsOf(l.id)].map(r => ({ ...r, archived })));
+        const undo = commit([recs.get(l.id), ...itemsOf(l.id), ...servicesOf(l.id)].map(r => ({ ...r, archived })));
         location.hash = upFrom(l); toast(l.name + ' archived', [['Undo', undo]]);
       } }, icon('archive'), 'Archive'))));
 }
@@ -1152,11 +1229,12 @@ const checkFiles = () => navigator.serviceWorker.ready.then(r => { r.active.post
 
 /* ---------- archive: everything checked off, expired or put away. Only here, never in the box's results ---------- */
 let dig = '', digAll = false, fillArchive = () => {};
-const withList = l => [...recs.values()].filter(i => i.kind === 'item' && !i.deleted && i.list === l.id && i.archived === l.archived);
+const withList = l => [...recs.values()].filter(i => (i.kind === 'item' || i.kind === 'service') && !i.deleted && i.list === l.id && i.archived === l.archived);
 function bringBack(r) {
-  const l = r.kind === 'item' ? getList(r.list) : null;
+  if (r.kind === 'service' && !getList(r.list)) return toast('Restore ' + recs.get(r.list).name + ' first, then this can go back on it.');
+  const l = r.kind === 'list' ? null : getList(r.list);
   const undo = commit(r.kind === 'list' ? [r, ...withList(r)].map(x => ({ ...x, archived: 0 }))
-    : [{ ...r, list: l ? l.id : null, archived: 0, done: 0, until: '', once: r.once && l ? l.run || 'next' : 0 }]);
+    : r.kind === 'service' ? [{ ...r, archived: 0 }] : [{ ...r, list: l ? l.id : null, archived: 0, done: 0, until: '', once: r.once && l ? l.run || 'next' : 0 }]);
   toast(r.kind === 'list' ? r.name + ' is back' : say(r) + ' is back in ' + (l ? l.name : 'Inbox'), [['Undo', undo]]);
 }
 function oldList(l) {
@@ -1168,17 +1246,17 @@ function drawArchive() {
   dig = ''; digAll = false;
   const box = el('input', { type: 'search', class: 'dig', placeholder: 'Find in the archive', 'aria-label': 'Find in the archive', autocomplete: 'off', oninput: () => { dig = box.value; digAll = false; fillArchive(); } }), list = el('div');
   fillArchive = () => {
-    const toks = words(dig), nameOfList = r => { const l = r.kind === 'item' && r.list && recs.get(r.list); return l ? l.name : ''; };
+    const toks = words(dig), nameOfList = r => { const l = r.kind !== 'list' && r.list && recs.get(r.list); return l ? l.name : ''; };
     const found = grouped().archive.filter(({ r }) => {
       if (toks.length) return r.kind === 'list' ? toks.every(t => has(norm(r.name), t)) : fits(r, norm(nameOfList(r)), toks);
-      const l = r.kind === 'item' && r.archived && recs.get(r.list);
+      const l = r.kind !== 'list' && r.archived && recs.get(r.list);
       return !(l && !l.deleted && l.archived === r.archived);   // shown as one row, the list
     });
     const show = digAll ? found : found.slice(0, 100);
     list.replaceChildren(...(found.length ? [el('div', { class: 'rows', 'data-r': 'archive' }, show.map(({ r, at, why, day }) => {
       const when = day ? asDate(day) : new Date(at), year = when.getFullYear() === new Date().getFullYear() ? '' : ', ' + when.getFullYear();
-      return el('div', { class: 'row', 'data-r': r.id }, el('button', { type: 'button', class: 'go', onclick: () => r.kind === 'list' ? oldList(r) : editItem(r), 'data-k': 'a' + r.id },
-        el('span', {}, r.kind === 'list' ? r.name : pretty(r), el('small', {}, [r.kind === 'list' ? 'List' : nameOfList(r), why + ' ' + dateWords(when) + year].filter(Boolean).join(' · ')))),
+      return el('div', { class: 'row', 'data-r': r.id }, el('button', { type: 'button', class: 'go', onclick: () => r.kind === 'list' ? oldList(r) : r.kind === 'service' ? editService(r) : editItem(r), 'data-k': 'a' + r.id },
+        el('span', {}, r.kind === 'list' ? r.name : pretty(r), el('small', {}, [r.kind === 'list' ? 'List' : nameOfList(r), r.kind === 'service' && doneAt(r), why + ' ' + dateWords(when) + year].filter(Boolean).join(' · ')))),
       r.thumb && el('img', { class: 'thumb', src: r.thumb, alt: '' }),
       el('button', { type: 'button', class: 'btn small', 'aria-label': 'Restore ' + (r.kind === 'list' ? r.name : say(r)), onclick: () => bringBack(r) }, 'Restore'));
     })), found.length > show.length && el('button', { type: 'button', class: 'btn wide', onclick: () => { digAll = true; fillArchive(); } }, 'Show all ' + found.length)].filter(Boolean)
@@ -1285,12 +1363,13 @@ function download() {
   const a = el('a', { href: URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' })), download: 'fergit-' + new Date().toISOString().slice(0, 10) + '.json' });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
 }
+const DAY = /^\d{4}-\d\d-\d\d$/;
 async function restore(e) {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const j = JSON.parse(await f.text());
     if (!['fergit', 'remember'].includes(j.app) || !Array.isArray(j.records)) throw 0;
-    const ok = j.records.filter(r => r && typeof r.id === 'string' && (r.kind === 'list' ? typeof r.name === 'string' && TYPES[r.type] : r.kind === 'item' ? typeof r.text === 'string' : r.kind === 'group' ? typeof r.name === 'string' : r.kind === 'check' && typeof r.item === 'string' && r.at > 0));
+    const ok = j.records.filter(r => r && typeof r.id === 'string' && (r.kind === 'list' ? typeof r.name === 'string' && TYPES[r.type] : r.kind === 'item' ? typeof r.text === 'string' : r.kind === 'group' ? typeof r.name === 'string' : r.kind === 'service' ? SERVICES[r.what] && DAY.test(r.day) && (!r.next || DAY.test(r.next)) && Array.isArray(r.extras) && r.miles >= 0 : r.kind === 'check' && typeof r.item === 'string' && r.at > 0));
     const plain = r => r && JSON.stringify(Object.entries(r).filter(([k]) => k !== 'updated' && k !== 'dirty').sort());
     const diff = ok.filter(r => plain(r) !== plain(recs.get(r.id)));
     if (!diff.length) return toast('Everything in that file is already here.');

@@ -11,11 +11,12 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 
 ## How it works
 - `app.js`: all state is in the `recs` map, mirrored to IndexedDB. Every edit goes through `commit()`, which returns an undo function.
-- Records are `list` (type `kit`, `stash` or `restock`, shown as Shopping), `item`, `group` (a category, named by `list.group`) or `check`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add or taking back a tick sets `deleted: true`, so it syncs.
+- Records are `list` (type `kit`, `stash` or `restock`, shown as Shopping, or `car`, shown as Vehicle), `item`, `group` (a category, named by `list.group`), `check` or `service`. Nothing is deleted by the app: `archived` holds the time something was put away. Only undoing an add or taking back a tick sets `deleted: true`, so it syncs.
 - Kits reset by run: an item is checked when `item.done === list.run`. One-off extras have `once` set to a run, or to `'next'`.
 - Each check-off is a `check` record: `item`, `at` and `got` (when it was bought, 0 until then). `times()` counts them, plus the older `item.bought`. Never keep a count on the item: two devices would overwrite each other.
 - `item.qty` is how many (missing: 1). It stays for the next trip, and `check.qty` keeps what was bought. `times()` only sorts and is never shown, so it can't be mistaken for a quantity. `amount()` reads "milk x2" and "2x milk".
 - On a `restock` list `done: 0` means needed, so All items shows it ticked and To get (`#/l/<id>/get`) shows it unticked. `byTimes()` fixes the order when the list is opened, so rows don't move while tapping.
+- Vehicles: each `service` is a record with `what` (a key of `SERVICES`), `day`, `miles`, `extras` (add-ons, by name), `note` and `next`, the reminder date. `dues()` takes only the newest of each kind, so a new one replaces the reminder before it. Reminders show on the list, and on the home screen from 28 days ahead until the service is recorded. Tire rotation ticked while recording an oil change, or the reverse, makes a second record.
 - A new record kind must be added to `KINDS` in `api/index.php`. The server names them in each sync and devices hold back the rest, so an older server can't drop them.
 - `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
 - `item.until` is the last day a note shows (`''` or missing: it stays). Expiry is never written, `away()` works it out from the local day, which turns over at 4 AM. New Inbox notes get today; ideas, photos and Shortcut notes stay. Only the Inbox and `stash` lists expire (`canExpire()`).
@@ -42,5 +43,5 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Run `python3 tests/e2e.py`.
 
 ## Not built yet
-- Push reminders for dated lists (needs a cron job on the host)
+- Push reminders for dated lists and vehicle services (needs a cron job on the host)
 - Restock suggestions, from the times in the `check` records and `item.bought`
