@@ -18,7 +18,9 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - On a `restock` list `done: 0` means needed, so All items shows it ticked and To get (`#/l/<id>/get`) shows it unticked. `byTimes()` fixes the order when the list is opened, so rows don't move while tapping.
 - Vehicles: each `service` is a record with `what` (a key of `SERVICES`), `day`, `miles`, `extras` (add-ons, by name), `note` and `next`, the reminder date. `dues()` takes only the newest of each kind, so a new one replaces the reminder before it. Reminders show on the list, and on the home screen from 28 days ahead until the service is recorded. Tire rotation ticked while recording an oil change, or the reverse, makes a second record.
 - A new record kind must be added to `KINDS` in `api/index.php`. The server names them in each sync and devices hold back the rest, so an older server can't drop them.
-- `api/index.php`: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
+- `api/index.php`, the sync server: the newest `updated` wins per record. `seq` is the sync cursor. A changed database id makes devices resend everything.
+- Notifications: `api/cron.php` runs every five minutes from the host's cron and tells each device once a day, at its own time and in its own time zone (table `pushes`). `reminders()` in `api/push.php` works out what is due with the same rules as `away()`, `nextDate()` and `dues()`, so change both. `quiet: true` on an item, list or service turns its notification off (`bellBox()`). Messages wait in `outbox` until the push service takes them. `signUp()` runs again on each launch, because addresses and time zones change.
+- `api/store.php` (database) and `api/push.php` are shared by `index.php` and `cron.php`, which each define `fail()`. The signing key is in the database under `vapid`. A new one makes every device sign up again.
 - `item.until` is the last day a note shows (`''` or missing: it stays). Expiry is never written, `away()` works it out from the local day, which turns over at 4 AM. New Inbox notes get today; ideas, photos and Shortcut notes stay. Only the Inbox and `stash` lists expire (`canExpire()`).
 - `grouped()` splits records into the everyday lists and `archive`. The archive only shows at `#/archive`, never in the box's results.
 - The one box saves and finds: `matches()` shows results while typing, and Enter always saves. When the text is going to a list, `options()` puts items from every list above them, and tapping one adds it with `capture(text, list, pick)`.
@@ -40,8 +42,7 @@ Personal list PWA for one user who hops between devices. The goal is the fastest
 - Never name a folder `icons`: Apache keeps that address for its own pictures, so the files in it are not found on the host. One missing file in `FILES` also stops the offline copy and updates.
 - Icons are Lucide's, vendored in `lucide.js`, which holds only the ones in use and says how to add one. Draw them with `icon(name)`, or `mark(type)` for a kind of list. `index.html` has two written out so the dock is complete at first paint, next to the quill, which is our own. Each section of Settings is a card made by `part(icon, title, ...)`. An icon has to tell something apart or show what a button does. The rows of choices in the dock have no room for more, and `e2e.py` checks that they fit.
 - Add a new front end file to `FILES` in `sw.js`. There is no version to bump: devices compare the files themselves.
-- Run `python3 tests/e2e.py`.
+- Run `python3 tests/e2e.py` and `python3 tests/notify.py` (notifications).
 
 ## Not built yet
-- Push reminders for dated lists and vehicle services (needs a cron job on the host)
 - Restock suggestions, from the times in the `check` records and `item.bought`

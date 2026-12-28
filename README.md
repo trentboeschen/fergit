@@ -15,7 +15,7 @@ On a shopping list, tick what you need, then tap To get for only those and check
 
 Tap + on a ticked item to get more than one, or type `milk x2`. The quantity stays with the item for next time. Any item's quantity can also be set from its three dots.
 
-Make one Vehicle list for each car. Tap Oil change, Tire rotation or General maintenance, enter the mileage and save. Oil changes and tire rotations get a reminder six months on, which you can change or turn off. Under Also done, tick anything else from the same visit, such as a cabin air filter. A service shows on the home screen from four weeks before its reminder until you record the next one. Fergit doesn't send notifications. To see when something was last done, type it in the box, such as `cabin`. Anything you type and save on the list itself is something to do.
+Make one Vehicle list for each car. Tap Oil change, Tire rotation or General maintenance, enter the mileage and save. Oil changes and tire rotations get a reminder six months on, which you can change or turn off. Under Also done, tick anything else from the same visit, such as a cabin air filter. A service shows on the home screen from four weeks before its reminder until you record the next one. To be told on the day too, turn on notifications. To see when something was last done, type it in the box, such as `cabin`. Anything you type and save on the list itself is something to do.
 
 While you type on a list, things already on any of your lists show up to add with a tap. The same works after a list's name (`costco: cof`) or with its chip picked.
 
@@ -37,6 +37,8 @@ To do it in one go, make the Apple Shortcut described in Settings > Set up the S
 
 Fergit follows your device for light or dark and for reduced motion. To force either one, use Settings > Look and motion. The choice applies to that device only.
 
+To get notifications, open Settings > Notifications on each device that should have them, tap Turn on and pick a time of day. Everything with a date then notifies on its day: a note on the last day it shows, an idea list on its date, and a vehicle on its reminder date. More than three on one day arrive as one. To turn off a single one, untick "Notify me that day" where its date is set. A note you write for today after that time doesn't notify. On iPhone and iPad this needs iOS 16.4 or later and the app on the Home Screen.
+
 ## Setup
 
 You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links also need `curl` and `mbstring`, which most hosts have.
@@ -46,6 +48,7 @@ You need PHP 7.4 or newer with `pdo_sqlite`, and HTTPS. Page titles for links al
 3. Visit `api/index.php`. It says the server is running, or what to fix. If the data folder isn't writable, set its permissions to 755, or 775 if that isn't enough.
 4. Visit `data/.htaccess`. You should get an error page. If you see text, ask your host about `.htaccess` support.
 5. Open the app, go to Settings, and pair with your code. Pair other devices from Settings > Pair another device.
+6. For notifications, add a cron job that runs every five minutes. Settings > Notifications shows the line for your host once they are turned on: `*/5 * * * * php /path/to/fergit/api/cron.php`. PHP also needs `openssl` and `curl`, and the host has to allow connections to the push services, such as `*.push.apple.com`. If your host has more than one PHP, use the full path to the one with `pdo_sqlite`. Cron has to run as the user that owns the `data` folder.
 
 On iPhone or iPad, add the app to the Home Screen first and pair inside it. Safari and the installed app store things separately.
 
@@ -61,7 +64,7 @@ Photos are single files, `data/photo-*.jpg`. They aren't in the daily copies or 
 
 ## Tests
 
-`pip install playwright && playwright install chromium`, then `python3 tests/e2e.py`. It runs against a temporary copy with its own PHP server.
+`pip install playwright && playwright install chromium`, then `python3 tests/e2e.py` and `python3 tests/notify.py`. Each runs against a temporary copy with its own PHP server, so they can run at the same time.
 
 `qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase, MIT licence.
 

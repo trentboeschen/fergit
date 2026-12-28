@@ -1,7 +1,9 @@
 <?php
 // Fergit: single-user sync server. PHP 7.4+, needs only pdo_sqlite.
 
-const DATA = __DIR__ . '/../data';
+require __DIR__ . '/store.php';
+require __DIR__ . '/push.php';
+
 const PAGE = 500;
 const KINDS = ['list', 'item', 'group', 'check', 'service'];   // a device only sends the kinds this names
 
@@ -27,46 +29,6 @@ set_exception_handler(function ($e) {
     error_log('Fergit: ' . $e->getMessage());
     fail(500, 'Server error. Check that the data folder is writable, then look in the PHP error log.');
 });
-
-function db(): PDO {
-    static $db = null;
-    if ($db) return $db;
-    if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) fail(500, 'This host has no SQLite support (pdo_sqlite) turned on for PHP.');
-    // The name is random, so the file can't be guessed even if .htaccess is ignored.
-    $lock = fopen(DATA . '/.lock', 'c');
-    if (!$lock) fail(500, 'The data folder is not writable.');
-    flock($lock, LOCK_EX);
-    $found = glob(DATA . '/db-*.sqlite');
-    $path = $found ? $found[0] : DATA . '/db-' . bin2hex(random_bytes(12)) . '.sqlite';
-    $db = new PDO('sqlite:' . $path, null, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_TIMEOUT => 10,
-    ]);
-    $db->exec('CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, updated INTEGER NOT NULL, seq INTEGER NOT NULL)');
-    $db->exec('CREATE INDEX IF NOT EXISTS records_seq ON records (seq)');
-    $db->exec('CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL UNIQUE, created INTEGER NOT NULL, seen INTEGER NOT NULL)');
-    $db->exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
-    if (meta('db') === null) setMeta('db', bin2hex(random_bytes(8)));
-    flock($lock, LOCK_UN);
-    return $db;
-}
-function q(string $sql, array $args = []): PDOStatement {
-    $s = db()->prepare($sql);
-    $s->execute($args);
-    return $s;
-}
-function meta(string $k): ?string {
-    $v = q('SELECT v FROM meta WHERE k = ?', [$k])->fetchColumn();
-    return $v === false ? null : $v;
-}
-function setMeta(string $k, string $v): void { q('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)', [$k, $v]); }
-
-function transact(callable $fn) {
-    db()->exec('BEGIN IMMEDIATE');
-    try { $r = $fn(); db()->exec('COMMIT'); return $r; }
-    catch (Throwable $e) { db()->exec('ROLLBACK'); throw $e; }
-}
 
 // A key that starts with this can only add notes, never read them.
 const ADD_ONLY = 'add-';
@@ -112,15 +74,6 @@ function backup(): void {
     } catch (Throwable $e) { error_log('Fergit backup: ' . $e->getMessage()); }
 }
 
-// Where a link may lead: public web addresses only, so a link can't be used to look inside the host's network.
-// Returns the address to connect to, or null.
-function publicIp(array $u): ?string {
-    if (!in_array(strtolower($u['scheme'] ?? ''), ['http', 'https'], true) || empty($u['host'])) return null;
-    $ip = gethostbynamel($u['host'])[0] ?? null;
-    if (defined('ALLOW_PRIVATE_LINKS') && ALLOW_PRIVATE_LINKS) return $ip;   // used by the tests
-    if (!in_array($u['port'] ?? 443, [80, 443], true)) return null;
-    return $ip && filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ? $ip : null;
-}
 // Fetches a page, following redirects by hand so that every hop is checked. Returns [body, content type] or null.
 // $later is set when the site was only busy or out of reach, so another try could work.
 function page(string $url, ?bool &$later = null): ?array {
@@ -306,6 +259,26 @@ case 'devices':
 case 'revoke':
     device();
     q('DELETE FROM devices WHERE id = ?', [(int)($in['id'] ?? 0)]);
+    pushOff((int)($in['id'] ?? 0));
+    out(['ok' => true]);
+
+// Signs this device up for notifications, or changes how. Without 'sub' it only tells how things are.
+case 'push':
+    $me = device();
+    if (isset($in['sub'])) pushOn((int)$me['id'], $in);
+    $row = q('SELECT at FROM pushes WHERE device = ?', [$me['id']])->fetch();
+    $ran = meta('cron');
+    out(['key' => b64(vapid()[1]), 'on' => (bool)$row, 'at' => $row ? $row['at'] : null, 'ago' => $ran === null ? null : max(0, time() - (int)$ran), 'cron' => '*/5 * * * * php ' . cronPath()]);
+
+case 'push-off':
+    pushOff((int)device()['id']);
+    out(['ok' => true]);
+
+case 'push-test':
+    $row = q('SELECT * FROM pushes WHERE device = ?', [device()['id']])->fetch();
+    if (!$row) fail(404, 'Notifications are not turned on for this device.');
+    $status = push($row, notice($row['base'], 'Fergit can reach you', 'Reminders will look like this.', '#/', 'test'), 300);
+    if ($status < 200 || $status > 299) fail(502, $status ? "The push service refused the notification ($status)." : 'The server could not reach the push service. Your host may block outgoing connections.');
     out(['ok' => true]);
 
 case 'photo':

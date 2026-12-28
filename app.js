@@ -74,7 +74,7 @@ const pretty = (i, live) => i.kind === 'service' ? [say(i)] : !i.text ? [photoNa
 /* ---------- storage: everything in memory, mirrored to IndexedDB ---------- */
 let index = null;       // lists and items grouped for drawing, rebuilt after any change
 const recs = new (class extends Map { set(k, v) { index = null; return super.set(k, v); } })();
-const meta = { token: '', since: 0, db: '', recent: [] };
+const meta = { token: '', since: 0, db: '', recent: [], push: '' };   // push: the time of day for reminders, '' while they are off here
 let idb = null;
 const tab = 'BroadcastChannel' in window ? new BroadcastChannel('fergit') : null;
 
@@ -921,7 +921,9 @@ function render() {
   if (key) { const n = document.querySelector('[data-k="' + key + '"]'); n && n.focus({ preventScroll: true }); }
 }
 function route() {
-  const old = drawn && leaving(), h = location.hash.slice(2).split('/');
+  const old = drawn && leaving(); let h = location.hash.slice(2).split('/');
+  /* From a notification: the list that a note is on, or the home screen if it's in the Inbox or gone. */
+  if (h[0] === 'at') { const i = recs.get(h[1]), l = i && getList(i.list); reveal = i || null; h = l ? ['l', l.id] : ['']; history.replaceState(null, '', '#/' + h.join('/')); }
   view = h[0] === 'l' && getList(h[1]) ? { name: 'list', id: h[1], shop: h[2] === 'get' } : h[0] === 'g' && recs.has(h[1]) ? { name: 'group', id: null, group: h[1] } : h[0] === 'archive' ? { name: 'archive', id: null } : h[0] === 'settings' || h[0] === 'pair' ? { name: 'settings', id: null } : { name: 'home', id: null };
   if (view.name === 'archive') drawArchive();
   target = null; kitMode = ''; ranked = null; openDone = !!(reveal && reveal.done);
@@ -997,6 +999,13 @@ function photoParts(i) {
   return { words, top: [frame, note], field: el('div', { class: 'f' }, el('label', {}, 'Text in the photo', words), paste) };
 }
 
+/* Whether something with a date notifies on that day. 'quiet' is only set on what shouldn't. */
+function bellBox(r) {
+  const box = el('input', { type: 'checkbox', checked: !r.quiet });
+  return { row: el('div', { class: 'bell' }, el('label', { class: 'check' }, box, 'Notify me that day'), !meta.push && el('p', { class: 'hint' }, 'Notifications are off on this device. Turn them on in Settings.')),
+    value: () => box.checked === !r.quiet ? {} : { quiet: !box.checked } };
+}
+
 function editItem(i) {
   i = recs.get(i.id);
   const pic = i.photo && photoParts(i);
@@ -1006,14 +1015,14 @@ function editItem(i) {
   const qty = el('input', { type: 'number', min: 1, max: 999, inputMode: 'numeric', value: i.qty || 1, 'aria-label': 'Quantity', onfocus: () => qty.select() });
   const count = () => Math.min(999, Math.max(1, Math.round(+qty.value) || 1)), by = (d, name, label) => el('button', { type: 'button', class: 'btn', 'aria-label': label, onclick: () => qty.value = Math.min(999, Math.max(1, count() + d)) }, icon(name));
   const amounts = el('div', { class: 'f' }, 'Quantity', el('div', { class: 'number' }, by(-1, 'minus', 'Fewer'), qty, by(1, 'plus', 'More')));
-  const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' }), lives = el('div', { class: 'pick' }), stay = el('div', { class: 'f' }, 'How long it stays', lives);
+  const pick = el('div', { class: 'pick' }), often = el('div', { class: 'pick' }), lives = el('div', { class: 'pick' }), bell = bellBox(i), stay = el('div', {}, el('div', { class: 'f' }, 'How long it stays', lives), bell.row);
   const b = (label, on, fn) => el('button', { type: 'button', class: on ? 'on' : '', 'aria-pressed': String(on), onclick: () => { fn(); draw(); } }, label);
   const draw = () => {
     const l = getList(to);
     /* A note for today that is filed under a list is worth keeping, unless a day was picked here. */
     const move = id => () => { to = id; if (!set) until = to === from && !gone ? i.until || '' : ''; };
     pick.replaceChildren(b('Inbox', !to, move(null)), ...lists().map(x => b(x.name, to === x.id, move(x.id))));
-    stay.hidden = !canExpire(l); amounts.hidden = !l;
+    stay.hidden = !canExpire(l); amounts.hidden = !l; bell.row.hidden = !until;
     const last = v => { until = v; set = true; };
     lives.replaceChildren(...LIVES().map(([t, d]) => b(t, until === d, () => last(d))), dateButton(until, '', v => { last(v); draw(); }));
     often.hidden = !l || l.type !== 'kit';
@@ -1022,7 +1031,7 @@ function editItem(i) {
   draw();
   const store = more => {
     const l = getList(to), moved = to !== from;
-    const undo = commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, qty: count(), once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, until: canExpire(l) ? until : '', ...(moved || gone ? { done: 0, archived: 0 } : {}), ...more }]);
+    const undo = commit([{ ...recs.get(i.id), text: text.value.trim() || (pic ? '' : i.text), ...(pic ? { words: pic.words.value.trim() } : {}), list: to, qty: count(), once: l && l.type === 'kit' ? (once ? l.run || 'next' : 0) : 0, until: canExpire(l) ? until : '', ...bell.value(), ...(moved || gone ? { done: 0, archived: 0 } : {}), ...more }]);
     sheet.close(); if (gone) toast(say(recs.get(i.id)) + ' is back in ' + (l ? l.name : 'Inbox'), [['Undo', undo]]);
   };
   openSheet(el('form', { onsubmit: e => { e.preventDefault(); store(); } },
@@ -1043,10 +1052,11 @@ function editService(s) {
   const day = el('input', { type: 'date', required: true, max: today, value: s.day, onchange: () => { if (gap !== null && day.value) next.value = on(gap, day.value); draw(); } });
   const next = el('input', { type: 'date', value: s.next, onchange: () => { gap = next.value ? null : 0; draw(); } });
   const note = el('input', { value: s.note, enterKeyHint: 'done', placeholder: 'Shop, cost, parts' });
-  const pick = el('div', { class: 'pick tight' }), adds = el('div', { class: 'pick' }), also = el('p', { class: 'hint' });
+  const bell = bellBox(s), pick = el('div', { class: 'pick tight' }), adds = el('div', { class: 'pick' }), also = el('p', { class: 'hint' });
   const b = (label, sel, fn) => el('button', { type: 'button', class: sel ? 'on' : '', 'aria-pressed': String(sel), onclick: () => { fn(); draw(); } }, label);
   const draw = () => {
     pick.replaceChildren(...gaps.map(([n, t]) => b(t, gap === n, () => { gap = n; next.value = on(n, day.value || today); })));
+    bell.row.hidden = !next.value;
     adds.replaceChildren(...(isNew && other ? [b(SERVICES[other][0], both, () => both = !both)] : []),
       ...[...new Set([...usual, ...s.extras])].map(x => b(x, extras.has(x), () => extras.delete(x) || extras.add(x))));
     also.hidden = !both; if (both) also.textContent = SERVICES[other][0] + ' is recorded too, with its own reminder on ' + dayText(monthsOn(day.value || today, SERVICES[other][2])) + '.';
@@ -1055,7 +1065,7 @@ function editService(s) {
   openSheet(el('form', { onsubmit: e => {
     e.preventDefault();
     if (gone && !getList(s.list)) { sheet.close(); return bringBack(s); }
-    const made = { ...s, kind: 'service', day: day.value, miles: +miles.value.replace(/\.\d?$/, '').replace(/\D/g, ''), extras: [...extras], note: note.value.trim(), next: next.value, archived: 0 };
+    const made = { ...s, kind: 'service', day: day.value, miles: +miles.value.replace(/\.\d?$/, '').replace(/\D/g, ''), extras: [...extras], note: note.value.trim(), next: next.value, archived: 0, ...bell.value() };
     const out = isNew ? [{ ...made, id: uid(), created: Date.now() }] : [made];
     if (both) out.push({ ...out[0], id: uid(), what: other, extras: [], note: '', next: monthsOn(made.day, SERVICES[other][2]) });
     for (const x of out) landed.set(x.id, isNew);
@@ -1064,7 +1074,7 @@ function editService(s) {
     if (isNew) toast(name + (both ? ' and ' + SERVICES[other][0].toLowerCase() : '') + ' recorded' + (made.next ? '. Next ' + dayText(made.next) : ''), [['Undo', undo]]);
   } }, el('h3', {}, name),
     el('div', { class: 'two' }, el('label', { class: 'f' }, 'Mileage', miles), el('label', { class: 'f' }, 'Date', day)),
-    el('div', { class: 'f' }, el('label', {}, 'Reminder', next), pick),
+    el('div', { class: 'f' }, el('label', {}, 'Reminder', next), pick), bell.row,
     el('div', { class: 'f' }, 'Also done', also, adds), el('label', { class: 'f' }, 'Note', note),
     el('div', { class: 'acts' }, el('button', { class: 'btn main' }, gone ? 'Restore' : 'Save'),
       !isNew && !gone && el('button', { type: 'button', class: 'btn end', onclick: () => { sheet.close(); toast(name + ' archived', [['Undo', commit([{ ...recs.get(s.id), archived: Date.now() }])]]); } }, icon('archive'), 'Archive'))));
@@ -1082,7 +1092,8 @@ function editList(l, g = groupOf(l)) {
   drawCats();
   const name = el('input', { value: l ? l.name : '', placeholder: 'Costco, Beach day, Sam’s birthday', required: true });
   const date = el('input', { type: 'date', value: l && l.date || '' }), yearly = el('input', { type: 'checkbox', checked: l && l.date ? !!l.yearly : true });
-  const when = el('div', {}, el('label', { class: 'f' }, 'Date (optional)', date), el('label', { class: 'check' }, yearly, 'Repeats every year'));
+  const bell = bellBox(l || {}), dated = () => { bell.row.hidden = !date.value; }; date.addEventListener('input', dated); dated();
+  const when = el('div', {}, el('label', { class: 'f' }, 'Date (optional)', date), el('label', { class: 'check' }, yearly, 'Repeats every year'), bell.row);
   const types = el('div', { class: 'types' });
   const draw = () => {
     if (!l) types.replaceChildren(...Object.entries(TYPES).map(([k, [t, d]]) => el('button', { type: 'button', class: type === k ? 'on' : '', 'aria-pressed': String(type === k), onclick: () => { type = k; draw(); } },
@@ -1093,7 +1104,7 @@ function editList(l, g = groupOf(l)) {
   openSheet(el('form', { onsubmit: e => {
     e.preventDefault();
     const n = name.value.trim(); if (!n) return;
-    const more = type === 'stash' ? { date: date.value, yearly: yearly.checked } : {};
+    const more = type === 'stash' ? { date: date.value, yearly: yearly.checked, ...bell.value() } : {};
     const c = cat.value.trim(), old = c && [...groups(), ...[...recs.values()].filter(x => x.kind === 'group' && !x.deleted)].find(x => norm(x.name) === norm(c));
     const made = c && !old && { id: uid(), kind: 'group', name: c, created: Date.now() };
     more.group = c ? (old || made).id : null;
@@ -1155,7 +1166,7 @@ async function sync() {
       if (news) render();
       more = res.more || unsent().length > 0;
     }
-    setState(stuck ? 'error' : 'ok', stuck); nameLinks(); movePhotos();
+    setState(stuck ? 'error' : 'ok', stuck); nameLinks(); movePhotos(); renewPush();
   } catch (e) {
     if (e.status === 401) setState('unpaired', e.message);
     else if (e.status) setState('error', e.message);
@@ -1185,6 +1196,59 @@ async function nameLinks() {
   } catch { /* offline or an older server: the next sync tries again */ }
   naming = false;
 }
+/* ---------- notifications: the server's cron job sends them, see api/cron.php, and sw.js shows them ----------
+   Each device signs up for itself, with its own time of day. */
+const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const base = () => location.href.split(/[?#]/)[0].replace(/[^/]*$/, '');
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+let signedUp = '';
+async function signUp(at) {
+  const { key } = await api('push'), { pushManager } = await navigator.serviceWorker.ready;
+  const same = s => { const k = s.options.applicationServerKey; return k && btoa(String.fromCharCode(...new Uint8Array(k))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') === key; };
+  let sub = await pushManager.getSubscription();
+  if (sub && !same(sub)) { await sub.unsubscribe(); sub = null; }   // from before the server started over
+  sub = sub || await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  const now = await api('push', { sub: sub.toJSON(), at, zone: zone(), base: base() });
+  signedUp = zone(); meta.push = at; await save([]);
+  return now;
+}
+/* Once each time the app opens, and after traveling: the address or the time zone may have changed. */
+async function renewPush() {
+  if (!meta.push || signedUp === zone() || !canPush()) return;
+  signedUp = zone();
+  try { if (Notification.permission === 'granted') await signUp(meta.push); else await signOff(); } catch { /* the next time it opens tries again */ }
+}
+async function signOff() {
+  await api('push-off'); meta.push = ''; await save([]);
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+  if (sub) await sub.unsubscribe();
+}
+function pushPart() {
+  const inside = el('div'), about = 'Fergit can tell you on the day that a note, an idea list or a vehicle reminder is dated for. Each one can be turned off where you set its date.';
+  const hint = (t, cls = '') => el('p', { class: 'hint' + cls }, t), button = (label, fn, cls = '') => el('button', { type: 'button', class: 'btn' + cls, onclick: async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try { await fn(); } catch (x) { toast(x.status ? x.message : navigator.onLine ? 'This device couldn’t turn on notifications.' : 'Connect to the internet to change notifications.'); }
+    b.disabled = false;
+  } }, label);
+  const draw = now => {
+    if (!canPush()) return inside.replaceChildren(hint(/iPhone|iPad/.test(navigator.userAgent) || apple ? 'On iPhone and iPad, notifications only work in the app on your Home Screen. Add Fergit there and open it from there.' : 'This browser doesn’t support notifications.'));
+    if (Notification.permission === 'denied') return inside.replaceChildren(hint('Notifications for Fergit are blocked on this device. Allow them in the device’s settings, then come back.'));
+    if (!meta.push) return inside.replaceChildren(hint(about), button('Turn on', async () => {
+      /* Asked first, because an iPhone only asks right after a tap. */
+      if (await Notification.requestPermission() === 'granted') draw(await signUp('09:00')); else draw();
+    }, ' main'));
+    const at = el('input', { type: 'time', required: true, value: meta.push, onchange: () => at.value && signUp(at.value).then(draw, x => { at.value = meta.push; toast(x.status ? x.message : 'Connect to the internet to change the time.'); }) });
+    const line = now && el('input', { value: now.cron, readOnly: true, 'aria-label': 'Line for cron', onfocus: () => line.select() });
+    inside.replaceChildren(hint(about), el('label', { class: 'f' }, 'Time of day', at),
+      ...(!now || (now.ago !== null && now.ago < 3600) ? [] : [hint(now.ago === null ? 'Your host isn’t sending reminders yet. Add this line to its cron jobs:' : 'Your host’s cron job hasn’t run since ' + new Date(Date.now() - now.ago * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '. It should have this line:', ' err'),
+        el('div', { class: 'f' }, line, button('Copy line', () => navigator.clipboard.writeText(line.value).then(() => toast('Copied'), () => line.focus())))]),
+      el('div', { class: 'acts' }, button('Send a test', async () => { await api('push-test'); toast('Sent. It should arrive in a moment.'); }), button('Turn off', async () => { await signOff(); draw(); })));
+  };
+  draw();
+  if (meta.push && canPush()) api('push').then(now => { if (now.on || !meta.push) return draw(now); return signUp(meta.push).then(draw); }).catch(() => {});
+  return part('bell', 'Notifications', inside);
+}
+
 let soonTimer;
 const soon = () => { touched = Date.now(); clearTimeout(soonTimer); soonTimer = setTimeout(sync, 400); };
 (function poll() { timer = setTimeout(() => { if (!document.hidden) sync(); poll(); }, Date.now() - touched < 120000 ? 5000 : 20000); })();
@@ -1222,7 +1286,9 @@ for (const what of ['pointerdown', 'keydown', 'input']) addEventListener(what, (
 addEventListener('click', e => { if (e.target.type === 'file') choosing = true; }, true);
 for (const what of ['change', 'cancel']) addEventListener(what, e => { if (e.target.type === 'file') choosing = false; }, true);
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.addEventListener('message', e => { stale = e.data.changed > performance.timeOrigin; startAgain(); });
+  navigator.serviceWorker.addEventListener('message', e => {
+    if (e.data.go) { location.hash = e.data.go; return; }   // a notification was tapped. An open sheet stays, with what was typed in it
+    stale = e.data.changed > performance.timeOrigin; startAgain(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { idle = true; checkFiles(); } startAgain(); });
 }
 const checkFiles = () => navigator.serviceWorker.ready.then(r => { r.active.postMessage('check'); return r.update(); }).catch(() => {});
@@ -1303,11 +1369,12 @@ function drawSettings(code = '') {
     const fill = () => api('devices').then(r => box.replaceChildren(...r.devices.map(d => el('div', { class: 'row' },
       el('div', { class: 'go' }, el('span', {}, d.name, el('small', {}, d.me ? 'This device' : 'Last seen ' + new Date(d.seen).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })))),
       el('button', { type: 'button', class: 'btn small bad', onclick: async e => {
-        if (e.target.dataset.sure) { try { await api('revoke', { id: d.id }); if (d.me) { meta.token = ''; await save([]); drawSettings(); } else fill(); } catch (x) { toast(x.message); } }
+        if (e.target.dataset.sure) { try { await api('revoke', { id: d.id }); if (d.me) { meta.token = ''; meta.push = ''; await save([]); drawSettings(); } else fill(); } catch (x) { toast(x.message); } }
         else { e.target.dataset.sure = 1; e.target.textContent = 'Really remove?'; }
       } }, 'Remove'))))).catch(() => box.replaceChildren(el('p', { class: 'hint pad' }, 'Connect to see your devices.')));
     fill();
     out.push(part('monitor-smartphone', 'Devices', box, el('button', { type: 'button', class: 'btn main wide', onclick: pairSheet }, icon('qr-code'), 'Pair another device')));
+    out.push(pushPart());
     out.push(part('zap', 'Apple Shortcut', el('p', { class: 'hint' }, 'Take a photo, read the text in it and save both, without opening Fergit.'), el('button', { type: 'button', class: 'btn', onclick: shortcutSheet }, 'Set up the Shortcut')));
     if (problem) out.push(el('p', { class: 'hint err' }, problem));
   }
@@ -1321,7 +1388,7 @@ function drawSettings(code = '') {
 function shortcutSheet() {
   const spot = el('div', {}, el('button', { type: 'button', class: 'btn', onclick: async () => {
     try {
-      const { key } = await api('key'), box = el('input', { value: location.href.split(/[?#]/)[0].replace(/[^/]*$/, '') + 'api/index.php?do=add&key=' + key, readOnly: true, 'aria-label': 'Your address', onfocus: e => e.target.select() });
+      const { key } = await api('key'), box = el('input', { value: base() + 'api/index.php?do=add&key=' + key, readOnly: true, 'aria-label': 'Your address', onfocus: e => e.target.select() });
       const copy = el('button', { type: 'button', class: 'btn', onclick: async () => { try { await navigator.clipboard.writeText(box.value); copy.textContent = 'Copied'; } catch { box.focus(); } } }, 'Copy address');
       spot.replaceChildren(box, copy);
     } catch (e) { spot.append(el('p', { class: 'hint err' }, e.status ? e.message : 'Connect to the internet to make the address.')); }

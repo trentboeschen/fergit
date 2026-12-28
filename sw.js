@@ -38,6 +38,21 @@ self.addEventListener('activate', e => {
     .then(() => self.clients.claim()));
 });
 self.addEventListener('message', e => { if (e.data === 'check') e.waitUntil(check().catch(() => {}).then(tell)); });
+/* A reminder from api/cron.php. Newer iPhones could show it without this, others need it. */
+self.addEventListener('push', e => {
+  const { title, body, tag, navigate } = e.data.json().notification;
+  e.waitUntil(self.registration.showNotification(title, { body, tag, icon: 'logo/192.png', data: navigate }));
+});
+/* An open app goes there by itself, which keeps what was being typed. */
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const to = e.notification.data;
+  e.waitUntil(self.clients.matchAll({ type: 'window' }).then(async ([open]) => {
+    if (!open) return self.clients.openWindow(to);
+    open.postMessage({ go: new URL(to).hash });
+    return open.focus();
+  }));
+});
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url), open = e.request.mode === 'navigate';
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.includes('/api/')) return;
